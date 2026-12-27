@@ -426,46 +426,62 @@ DBPEDIA_LOOKUP_API = "https://lookup.dbpedia.org/api/search"
 
 
 def relevance_score(topic, title, body=""):
-    """Prefer precise subject matches over accidental word overlap."""
+    """Score topical overlap while tolerating useful related-page titles."""
     query_text = normalize(topic)
     title_text = normalize(title)
     body_text = normalize(body)
+
     query_words = set(query_text.split())
     title_words = set(title_text.split())
     body_words = set(body_text.split())
+
     if not query_words or not title_words:
         return 0
 
-    title_coverage = len(query_words & title_words) / len(query_words)
-    body_coverage = len(query_words & body_words) / len(query_words)
-    title_precision = len(query_words & title_words) / len(title_words)
+    # Search modifiers describe the requested angle, not the subject itself.
+    # Excluding them prevents words such as "explanation" from lowering recall.
+    modifiers = {
+        "explanation", "explain", "process", "mechanism", "biology",
+        "function", "importance", "types", "type", "examples", "example",
+        "research", "overview", "definition", "study", "working"
+    }
+    core_words = query_words - modifiers
+    if not core_words:
+        core_words = query_words
 
-    score = title_coverage * 65 + body_coverage * 15 + title_precision * 20
+    title_matches = core_words & title_words
+    body_matches = core_words & body_words
+    all_matches = title_matches | body_matches
+
+    # A match in the title is stronger, but a clear match in the snippet
+    # can still identify a relevant subtopic whose title uses different words.
+    coverage = len(all_matches) / len(core_words)
+    title_coverage = len(title_matches) / len(core_words)
+    body_coverage = len(body_matches) / len(core_words)
+
+    score = coverage * 65 + title_coverage * 20 + body_coverage * 15
 
     if title_text == query_text:
-        score += 100
-    elif query_text and (query_text in title_text or title_text in query_text):
-        score += 45
+        score += 25
+    elif query_text and query_text in title_text:
+        score += 15
 
-    # Penalize titles that merely contain the subject as one word in an
-    # unrelated chapter, language lesson, or broad collection.
-    extra_title_words = title_words - query_words
-    if extra_title_words:
-        score -= min(45, len(extra_title_words) * 12)
+    # Reward a complete multiword subject phrase in the title or snippet.
+    if len(core_words) > 1:
+        core_phrase = " ".join(word for word in query_text.split()
+                               if word in core_words)
+        if core_phrase and (core_phrase in title_text or core_phrase in body_text):
+            score += 10
 
-    # Very short or generic introductions are poor answers even when their
-    # titles happen to match.
-    if len(body_text) < 100:
-        score -= 20
-    generic_openings = (
-        "welcome to the", "this book is about", "this wikibook",
-        "in this chapter", "this page"
-    )
-    if body_text.startswith(generic_openings):
-        score -= 25
+    # Keep a modest penalty for very broad titles, without rejecting related
+    # pages simply because their title contains extra descriptive words.
+    if title_words and not title_matches:
+        score -= 10
 
-    return round(max(0, score), 2)
+    if len(body_text) < 40:
+        score -= 10
 
+    return round(max(0, min(100, score)), 2)
 
 def search_mediawiki_site(api_url, site_name, topic, base_url):
     """Search a Wikimedia sister project and retrieve its lead text."""
