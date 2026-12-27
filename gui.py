@@ -135,8 +135,33 @@ class WIPMApp(ctk.CTk):
             else ("#333333", "#aebbd0")
         ).pack(anchor="w", padx=14, pady=(10, 2))
 
+        display_text = str(message).strip()
+        research_title = None
+        research_source = None
+
+        if kind == "assistant" and display_text.startswith("ARTICLE: "):
+            parts = display_text.split("\\n", 2)
+            research_title = parts[0].removeprefix("ARTICLE: ").strip()
+            if len(parts) > 1 and parts[1].startswith("SOURCE: "):
+                research_source = parts[1].removeprefix("SOURCE: ").strip()
+                display_text = parts[2].strip() if len(parts) > 2 else ""
+
+        if research_title:
+            ctk.CTkLabel(
+                bubble, text=research_title,
+                font=ctk.CTkFont(size=16, weight="bold"),
+                text_color=("#172033", "#f0f2f6"),
+                justify="left", anchor="w", wraplength=760
+            ).pack(anchor="w", padx=14, pady=(8, 1))
+            if research_source:
+                ctk.CTkLabel(
+                    bubble, text=f"Research source · {research_source}",
+                    font=ctk.CTkFont(size=10),
+                    text_color=("#55718f", "#8fa8c7")
+                ).pack(anchor="w", padx=14, pady=(0, 7))
+
         ctk.CTkLabel(
-            bubble, text=str(message).strip(),
+            bubble, text=display_text,
             justify="left", anchor="w", wraplength=760,
             font=ctk.CTkFont(size=14),
             text_color=("#172033", "#f0f2f6")
