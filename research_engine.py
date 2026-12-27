@@ -45,6 +45,8 @@ CORRECTIONS = {
 # Defaults are used only when the user gives no distinguishing context.
 PREFERRED_ENTITIES = {
     "python": "Q28865",
+    "c++": "Q2407",
+    "cpp": "Q2407",
     "the hobbit": None,
     "black hole": None,
 }
@@ -54,6 +56,8 @@ QUERY_ENTITY_HINTS = {
     "python snake": "Q271218",
     "python snakes": "Q271218",
     "python programming language": "Q28865",
+    "c++ programming language": "Q2407",
+    "cpp programming language": "Q2407",
 }
 
 
@@ -489,6 +493,25 @@ def research_question(question):
     question = correct_question(question)
     topic = extract_topic(question)
     intent = detect_intent(question)
+
+    # Handle common capital-of-India phrasings directly. Searching the
+    # whole question can otherwise select an unrelated article or no result.
+    normalized_question = normalize(question)
+    india_capital_question = bool(re.search(
+        r"^(what is the )?capital of india$|^india s capital$|^indias capital$|^what is india s capital$|^what is indias capital$",
+        normalized_question
+    ))
+
+    if india_capital_question:
+        result = search_wikipedia("New Delhi")
+        if not result:
+            return None
+        result["answer"] = (
+            "New Delhi is the capital of India. It is the seat of "
+            "the Government of India."
+        )
+        result["intent"] = "location"
+        return result
 
     result = search_wikipedia(question)
 
