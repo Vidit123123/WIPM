@@ -486,13 +486,13 @@ def format_research(result):
         "\n=======================================================\n"
         f"RESEARCH: {result['title']}\n"
         f"Intent: {result['intent']}\n"
-        f"Source: {result['source']}\\n"
+        f"Source: {result['source']}\n"
         + (
             f"Identified as: {result['entity_description']} "
-            f"(Wikidata {result['wikidata_id']})\\n"
+            f"(Wikidata {result['wikidata_id']})\n"
             if result.get("wikidata_id") else ""
         )
-        + "\\nANSWER:\\n"
+        + "\nANSWER:\n"
         f"{result['answer']}\n"
         "\n=======================================================\n"
     )
