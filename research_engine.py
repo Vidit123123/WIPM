@@ -703,6 +703,88 @@ def shorten_answer(text, max_sentences=5, max_chars=1100):
     return " ".join(selected)
 
 
+def generate_answer(question, result, topic=None, intent=None):
+    """
+    Build a concise, question-focused answer from retrieved source text.
+    This is extractive and rule-based: it does not invent missing facts.
+    """
+    body = re.sub(r"\s+", " ", str(result.get("body", ""))).strip()
+    if not body:
+        return ""
+
+    sentences = [
+        sentence.strip()
+        for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])", body)
+        if sentence.strip()
+    ]
+    if not sentences:
+        return ""
+
+    question_text = normalize(question)
+    intent = intent or detect_intent(question)
+
+    # Questions asking who created/invented something need the sentence
+    # that names the creator, not merely the article's opening definition.
+    if intent in ("inventor", "discoverer", "author"):
+        patterns = {
+            "inventor": (
+                r"\b(invented|created|developed|designed|built|"
+                r"programmed|founded|originated|began working on)\b",
+                r"\b(by|creator|inventor|developed by|created by)\b",
+            ),
+            "discoverer": (
+                r"\b(discovered|identified|observed|first described)\b",
+                r"\b(by|discovered by|identified by)\b",
+            ),
+            "author": (
+                r"\b(written by|wrote|authored|author)\b",
+                r"\b(by|written by|authored by)\b",
+            ),
+        }
+        primary, secondary = patterns[intent]
+        matches = [
+            sentence for sentence in sentences
+            if re.search(primary, sentence, re.IGNORECASE)
+            and re.search(secondary, sentence, re.IGNORECASE)
+        ]
+        if matches:
+            return shorten_answer(" ".join(matches[:2]), max_sentences=2, max_chars=500)
+
+        # Common factual wording in the Python article.
+        if normalize(topic or "") == "python" and intent == "inventor":
+            for sentence in sentences:
+                if "guido van rossum" in sentence.casefold() and re.search(
+                    r"\b(began working|created|developed|designed)\b",
+                    sentence,
+                    re.IGNORECASE,
+                ):
+                    return "Python was created by Guido van Rossum. " + sentence
+
+    # For person questions, the article's lead normally identifies the
+    # person. Return a short lead rather than the entire biography.
+    if re.match(r"^(who|what)\b", question_text):
+        lead = sentences[:3]
+        return shorten_answer(" ".join(lead), max_sentences=3, max_chars=650)
+
+    # General questions: select a few source sentences containing the
+    # subject's key terms, preserving their original order.
+    subject_words = set(normalize(topic or "").split())
+    ranked = []
+    for index, sentence in enumerate(sentences):
+        words = set(normalize(sentence).split())
+        overlap = len(subject_words & words)
+        score = overlap * 3
+        if index == 0:
+            score += 2
+        if re.search(r"\b(is|are|means|refers to|because|therefore)\b", sentence, re.I):
+            score += 1
+        ranked.append((score, index, sentence))
+
+    chosen = sorted(ranked, key=lambda item: (-item[0], item[1]))[:3]
+    chosen.sort(key=lambda item: item[1])
+    return shorten_answer(" ".join(item[2] for item in chosen), max_sentences=3, max_chars=650)
+
+
 def search_related_wikipedia(topic, angle):
     """Find several substantial, distinct Wikipedia articles about the subject."""
     topic_words = set(normalize(topic).split())
@@ -1074,17 +1156,19 @@ def research_question(question, topic=None):
             "and first published in 1937."
         )
 
-    # Otherwise create a shorter answer from the article.
+    # Generate a concise answer focused on the user's actual question.
     if not answer:
-        answer = shorten_answer(
-            result["body"], max_sentences=10, max_chars=2200
+        answer = generate_answer(
+            question, result, topic=topic, intent=intent
         )
-    elif result.get("research_expanded"):
+
+    # Add a short related-research note only for explanatory questions.
+    elif result.get("research_expanded") and intent in ("definition", "process", "reason", "general"):
         related_summary = shorten_answer(
-            result["body"], max_sentences=6, max_chars=1200
+            result["body"], max_sentences=3, max_chars=500
         )
         if related_summary and related_summary not in answer:
-            answer = answer + "\n\nRelated research:\n" + related_summary
+            answer = answer + "\n\nFurther reading: " + related_summary
 
     if not answer:
         return None
