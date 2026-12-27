@@ -738,6 +738,7 @@ def format_research(result):
     return (
         "\n=======================================================\n"
         f"RESEARCH: {result['title']}\n"
+        f"Source: {result.get('source', 'Wikipedia')}\n"
         f"Intent: {result['intent']}\n"
         + (
             f"Identified as: {result['entity_description']} "
