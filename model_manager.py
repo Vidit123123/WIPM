@@ -52,16 +52,14 @@ def recommend_model(profile):
     """Choose conservatively using available RAM, then check disk space separately."""
     available = profile.get("ram_available_gb")
     total = profile.get("ram_total_gb")
-    usable = available if available and available > 0 else total
-    if not usable:
+    if not total:
         return DEFAULT_MODEL
-    if usable < 3.0:
-        return "qwen2.5-coder:0.5b"
-    if usable < 7.0:
-        return "qwen2.5-coder:1.5b"
-    if usable < 13.0:
-        return "qwen2.5-coder:3b"
-    return "qwen2.5-coder:7b"
+    # Total RAM sets the upper tier; currently available RAM can step it down.
+    if total < 6:
+        return "qwen2.5-coder:1.5b" if (available is None or available >= 2.0) else "qwen2.5-coder:0.5b"
+    if total < 12:
+        return "qwen2.5-coder:3b" if (available is None or available >= 5.0) else "qwen2.5-coder:1.5b"
+    return "qwen2.5-coder:7b" if (available is None or available >= 10.0) else "qwen2.5-coder:3b"
 
 
 def selected_model():
@@ -118,5 +116,11 @@ def model_compatible_with_disk(model, profile):
     free = profile.get("disk_free_gb")
     if free is None:
         return True
-    # Leave room for the OS, temporary files, and future updates.
-    return free >= 3.0
+    # Approximate download sizes plus 2 GB of breathing room.
+    required = {
+        "qwen2.5-coder:0.5b": 2.5,
+        "qwen2.5-coder:1.5b": 3.0,
+        "qwen2.5-coder:3b": 4.0,
+        "qwen2.5-coder:7b": 7.0,
+    }.get(model, 3.0)
+    return free >= required
