@@ -611,18 +611,21 @@ def select_best_source(question, topic=None):
         if len(body) < 60 or result["relevance"] < 35:
             continue
 
-        # Definition questions must use a source whose title or opening
-        # actually identifies the subject. This rejects incidental mentions
-        # in dated calendar pages and unrelated articles.
+        # Definition questions require an exact subject title or an opening
+        # sentence that starts by defining the requested subject. A single
+        # shared word (for example, "pornography" in a film title) is not enough.
         if detect_intent(question) == "definition":
-            subject_words = set(normalize(topic).split()) - {
-                "what", "is", "are", "the", "a", "an"
-            }
-            title_words = set(title_text.split())
-            opening = " " + body[:350] + " "
-            title_match = bool(subject_words and subject_words & title_words)
+            subject = normalize(topic)
+            opening_text = body[:500].strip()
+            first_sentence = re.split(r"(?<=[.!?])\\s+", opening_text, maxsplit=1)[0]
+            first_sentence = normalize(first_sentence)
+            title_match = title_text == subject
             opening_match = bool(
-                subject_words and all(word in opening for word in subject_words)
+                subject and (
+                    first_sentence.startswith(subject + " is ")
+                    or first_sentence.startswith(subject + " refers to ")
+                    or first_sentence.startswith(subject + " is the ")
+                )
             )
             if not (title_match or opening_match):
                 continue
@@ -664,6 +667,12 @@ def simple_explanation(topic):
         ),
 
         "python": (
+            "Python is a high-level, general-purpose programming "
+            "language. It is known for its readable syntax and "
+            "is used in web development, automation, data science, "
+            "artificial intelligence and many other fields."
+        ),
+        "python programming language": (
             "Python is a high-level, general-purpose programming "
             "language. It is known for its readable syntax and "
             "is used in web development, automation, data science, "
@@ -1119,6 +1128,7 @@ def search_company_leadership(question):
 DEFINITION_TOPIC_ALIASES = {
     "porn": "pornography",
     "ai": "artificial intelligence",
+    "python programming language": "python",
 }
 
 
@@ -1187,6 +1197,7 @@ def research_question(question, topic=None):
         if intent in ("definition", "general")
         else None
     )
+    used_builtin_explanation = bool(answer)
 
     # Keep the book-author example.
     if (
@@ -1205,7 +1216,11 @@ def research_question(question, topic=None):
         )
 
     # Add a short related-research note only for explanatory questions.
-    elif result.get("research_expanded") and intent in ("definition", "process", "reason", "general"):
+    elif (
+        not used_builtin_explanation
+        and result.get("research_expanded")
+        and intent in ("definition", "process", "reason", "general")
+    ):
         related_summary = shorten_answer(
             result["body"], max_sentences=3, max_chars=500
         )
