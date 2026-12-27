@@ -235,6 +235,9 @@ class WIPMApp(ctk.CTk):
             if not model_manager.ollama_available():
                 status.configure(text="Ollama is not running. Start it and try again.")
                 return
+            if model not in model_manager.installed_models() and not model_manager.model_compatible_with_disk(model, profile):
+                status.configure(text="Not enough free storage for this model plus safety space. Choose a smaller model or free disk space.")
+                return
             button.configure(state="disabled")
             def worker():
                 try:
