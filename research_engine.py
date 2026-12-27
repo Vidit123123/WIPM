@@ -107,8 +107,8 @@ def extract_topic(question):
     for pattern in patterns:
         topic = re.sub(pattern, " ", topic)
     topic = re.sub(
-        r"\b(to an? \\d+(?:st|nd|rd|th)? grader|for class \\d+|"
-        r"for grade \\d+|in simple words|in simple language|"
+        r"\b(to an? \d+(?:st|nd|rd|th)? grader|for class \d+|"
+        r"for grade \d+|in simple words|in simple language|"
         r"briefly|in short|in detail|for beginners)\b", " ", topic
     )
     topic = re.sub(r"[?!.,]", " ", topic)
