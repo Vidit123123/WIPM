@@ -220,7 +220,9 @@ def research_multiple(message):
         if result:
             answers.append(
                 f"ARTICLE: {result['title']}\n"
-                f"{result['answer']}"
+                f"SOURCE: {result.get('source', 'Wikipedia')}\n"
+                f"{result['answer']}\n"
+                f"REFERENCE: {result.get('url', '')}"
             )
         else:
             answers.append(
