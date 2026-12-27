@@ -6,10 +6,11 @@ from urllib.parse import quote
 
 import requests
 
-API = "https://en.wikipedia.org/w/api.php"
+WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 
 HEADERS = {
-    "User-Agent": "WIPM/9.0 educational research project"
+    "User-Agent": "WIPM/9.3 educational research project (contact: local user)"
 }
 
 CORRECTIONS = {
@@ -20,12 +21,11 @@ CORRECTIONS = {
     "blackhole": "black hole",
 }
 
-# When a topic has multiple meanings, prefer the most
-# likely interpretation for a general educational question.
-PREFERRED_ARTICLES = {
-    "python": "Python (programming language)",
-    "the hobbit": "The Hobbit",
-    "black hole": "Black hole",
+# Defaults are used only when the user gives no distinguishing context.
+PREFERRED_ENTITIES = {
+    "python": "Q28865",
+    "the hobbit": None,
+    "black hole": None,
 }
 
 
@@ -56,159 +56,217 @@ def correct_question(question):
 def extract_topic(question):
     topic = question.lower().strip()
 
-    # Remove common question structures.
     patterns = [
-        r"\bwhat is\b",
-        r"\bwhat are\b",
-        r"\bwho is\b",
-        r"\bwho was\b",
-        r"\bwho were\b",
-        r"\bwho wrote\b",
-        r"\bwho invented\b",
-        r"\bwho discovered\b",
-        r"\bwhen was\b",
-        r"\bwhen did\b",
-        r"\bwhere is\b",
-        r"\bwhere was\b",
-        r"\bwhy is\b",
-        r"\bwhy does\b",
-        r"\bhow does\b",
-        r"\bhow do\b",
-        r"\bhow did\b",
-        r"\bexplain\b",
-        r"\bdescribe\b",
-        r"\bdefine\b",
-        r"\btell me about\b",
-        r"\bgive me information about\b",
-        r"\binform me about\b",
+        r"\\bwhat is\\b", r"\\bwhat are\\b",
+        r"\\bwho is\\b", r"\\bwho was\\b",
+        r"\\bwho were\\b", r"\\bwho wrote\\b",
+        r"\\bwho invented\\b", r"\\bwho discovered\\b",
+        r"\\bwhen was\\b", r"\\bwhen did\\b",
+        r"\\bwhere is\\b", r"\\bwhere was\\b",
+        r"\\bwhy is\\b", r"\\bwhy does\\b",
+        r"\\bhow does\\b", r"\\bhow do\\b",
+        r"\\bhow did\\b", r"\\bexplain\\b",
+        r"\\bdescribe\\b", r"\\bdefine\\b",
+        r"\\btell me about\\b",
+        r"\\bgive me information about\\b",
+        r"\\binform me about\\b",
     ]
 
     for pattern in patterns:
         topic = re.sub(pattern, " ", topic)
 
-    # Remove unnecessary difficulty instructions.
     topic = re.sub(
-        r"\b(to an? \d+(?:st|nd|rd|th)? grader|"
-        r"for class \d+|for grade \d+|"
+        r"\\b(to an? \\d+(?:st|nd|rd|th)? grader|"
+        r"for class \\d+|for grade \\d+|"
         r"in simple words|in simple language|"
-        r"briefly|in short|in detail|"
-        r"for beginners)\b",
+        r"briefly|in short|in detail|for beginners)\\b",
         " ",
         topic
     )
 
     topic = re.sub(r"[?!.,]", " ", topic)
-    topic = re.sub(r"\s+", " ", topic)
-
-    return topic.strip()
+    return re.sub(r"\\s+", " ", topic).strip()
 
 
 def detect_intent(question):
     question = question.lower()
 
-    if re.search(r"\bwho wrote\b", question):
+    if re.search(r"\\bwho wrote\\b", question):
         return "author"
-
-    if re.search(r"\bwho invented\b", question):
+    if re.search(r"\\bwho invented\\b", question):
         return "inventor"
-
-    if re.search(r"\bwho discovered\b", question):
+    if re.search(r"\\bwho discovered\\b", question):
         return "discoverer"
-
-    if re.search(r"\bwhen\b", question):
+    if re.search(r"\\bwhen\\b", question):
         return "date"
-
-    if re.search(r"\bwhere\b", question):
+    if re.search(r"\\bwhere\\b", question):
         return "location"
-
-    if re.search(r"\bwhy\b", question):
+    if re.search(r"\\bwhy\\b", question):
         return "reason"
-
-    if re.search(r"\bhow\b", question):
+    if re.search(r"\\bhow\\b", question):
         return "process"
-
-    if re.search(r"\bwhat is\b|\bwhat are\b|\bdefine\b", question):
+    if re.search(r"\\bwhat is\\b|\\bwhat are\\b|\\bdefine\\b", question):
         return "definition"
-
     return "general"
 
 
 # ============================================================
-# ARTICLE RANKING
+# TEXT NORMALIZATION AND WIKIDATA ENTITY SEARCH
 # ============================================================
 
 def normalize(text):
-    """Normalize text for case-insensitive, punctuation-tolerant matching."""
+    """Normalize text without discarding meaningful words in parentheses."""
     text = unicodedata.normalize("NFKD", str(text).casefold())
     text = "".join(
         character for character in text
         if not unicodedata.combining(character)
     )
-    text = re.sub(r"\([^)]*\)", " ", text)
     text = re.sub(r"[^a-z0-9]+", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\\s+", " ", text).strip()
 
 
-def title_matches_topic(title, topic):
-    """Require the requested topic to match the article title, ignoring case."""
-    normalized_title = normalize(title)
-    normalized_topic = normalize(topic)
+def get_wikidata_results(topic):
+    response = requests.get(
+        WIKIDATA_API,
+        params={
+            "action": "wbsearchentities",
+            "search": topic,
+            "language": "en",
+            "limit": 8,
+            "type": "item",
+            "format": "json"
+        },
+        headers=HEADERS,
+        timeout=15
+    )
+    response.raise_for_status()
+    return response.json().get("search", [])
 
-    if not normalized_title or not normalized_topic:
-        return False
 
-    preferred = PREFERRED_ARTICLES.get(normalized_topic)
-    if preferred and normalized_title == normalize(preferred):
-        return True
+def score_entity(entity, topic):
+    query = normalize(topic)
+    label = normalize(entity.get("label", ""))
+    description = normalize(entity.get("description", ""))
+    aliases = [normalize(alias) for alias in entity.get("aliases", [])]
 
-    return normalized_title == normalized_topic
-
-
-def score_article(title, topic):
-    normalized_title = normalize(title)
-    normalized_topic = normalize(topic)
-
-    if not normalized_title or not normalized_topic:
+    if not query:
         return 0
 
     score = 0
+    if label == query:
+        score += 120
+    elif query in aliases:
+        score += 115
+    elif label and query in label:
+        score += 75
 
-    # Exact title match.
-    if normalized_title == normalized_topic:
-        score += 100
+    query_words = set(query.split())
+    label_words = set(label.split())
+    description_words = set(description.split())
+    alias_words = set(" ".join(aliases).split())
 
-    # Topic appears in title.
-    elif normalized_topic in normalized_title:
-        score += 65
+    if query_words:
+        score += 30 * len(query_words & label_words) / len(query_words)
+        score += 45 * len(query_words & description_words) / len(query_words)
+        score += 20 * len(query_words & alias_words) / len(query_words)
 
-    # Individual word overlap.
-    topic_words = set(normalized_topic.split())
-    title_words = set(normalized_title.split())
-
-    if topic_words:
-        overlap = len(topic_words & title_words)
-        score += (overlap / len(topic_words)) * 40
-
-    # Prefer a useful article for known ambiguous topics.
-    preferred = PREFERRED_ARTICLES.get(normalized_topic)
-
-    if preferred and normalize(title) == normalize(preferred):
-        score += 100
-
-    # Penalize disambiguation pages.
-    if "disambiguation" in title.lower():
-        score -= 40
+    # Exact user qualifiers should outweigh a generic name match.
+    if len(query_words) > 1 and query_words & description_words:
+        score += 15
 
     return score
 
 
+def get_entity_details(entity_id):
+    response = requests.get(
+        WIKIDATA_API,
+        params={
+            "action": "wbgetentities",
+            "ids": entity_id,
+            "props": "labels|aliases|descriptions|sitelinks",
+            "languages": "en",
+            "format": "json"
+        },
+        headers=HEADERS,
+        timeout=15
+    )
+    response.raise_for_status()
+
+    entity = response.json().get("entities", {}).get(entity_id, {})
+    labels = entity.get("labels", {})
+    descriptions = entity.get("descriptions", {})
+    aliases = entity.get("aliases", {}).get("en", [])
+
+    return {
+        "id": entity_id,
+        "label": labels.get("en", {}).get("value", ""),
+        "description": descriptions.get("en", {}).get("value", ""),
+        "aliases": [item.get("value", "") for item in aliases],
+        "wikipedia_title": (
+            entity.get("sitelinks", {})
+            .get("enwiki", {})
+            .get("title")
+        )
+    }
+
+
+def search_wikidata(topic):
+    """Find the best matching Wikidata entity and its English Wikipedia page."""
+    try:
+        raw_results = get_wikidata_results(topic)
+        if not raw_results:
+            return None
+
+        entities = []
+        for item in raw_results:
+            entity_id = item.get("id")
+            if not entity_id:
+                continue
+            details = get_entity_details(entity_id)
+            if details.get("label"):
+                entities.append(details)
+
+        if not entities:
+            return None
+
+        normalized_topic = normalize(topic)
+        preferred_id = PREFERRED_ENTITIES.get(normalized_topic)
+
+        ranked = sorted(
+            entities,
+            key=lambda entity: score_entity(entity, topic),
+            reverse=True
+        )
+
+        # A plain ambiguous query can use a documented default.
+        if preferred_id:
+            preferred = next(
+                (entity for entity in entities if entity["id"] == preferred_id),
+                None
+            )
+            if preferred:
+                return preferred
+
+        best = ranked[0]
+        best_score = score_entity(best, topic)
+
+        # Reject weak matches instead of returning unrelated information.
+        if best_score < 35:
+            return None
+
+        return best
+
+    except (requests.RequestException, ValueError, KeyError):
+        return None
+
+
 # ============================================================
-# WIKIPEDIA SEARCH
+# WIKIPEDIA SEARCH AND ARTICLE RETRIEVAL
 # ============================================================
 
 def get_wikipedia_results(topic):
     response = requests.get(
-        API,
+        WIKIPEDIA_API,
         params={
             "action": "query",
             "list": "search",
@@ -220,17 +278,13 @@ def get_wikipedia_results(topic):
         headers=HEADERS,
         timeout=15
     )
-
     response.raise_for_status()
-
-    return response.json().get(
-        "query", {}
-    ).get("search", [])
+    return response.json().get("query", {}).get("search", [])
 
 
 def get_article(title):
     response = requests.get(
-        API,
+        WIKIPEDIA_API,
         params={
             "action": "query",
             "prop": "extracts",
@@ -244,64 +298,39 @@ def get_article(title):
         headers=HEADERS,
         timeout=15
     )
-
     response.raise_for_status()
 
-    pages = response.json().get(
-        "query", {}
-    ).get("pages", {})
-
+    pages = response.json().get("query", {}).get("pages", {})
     for page in pages.values():
         return page.get("extract", "")
-
     return ""
 
 
 def search_wikipedia(question):
-    topic = extract_topic(question)
-
-    if not topic:
-        topic = question.strip()
+    topic = extract_topic(question) or question.strip()
 
     try:
-        pages = get_wikipedia_results(topic)
+        entity = search_wikidata(topic)
+        title = entity.get("wikipedia_title") if entity else None
 
-        if not pages:
-            return None
+        # Wikidata may identify an entity without an English Wikipedia page.
+        if not title:
+            pages = get_wikipedia_results(topic)
+            exact = [
+                page for page in pages
+                if normalize(page.get("title", "")) == normalize(topic)
+            ]
+            if not exact:
+                return None
+            title = exact[0].get("title", "")
 
-        # Only fetch an article whose title matches the requested topic.
-        # Matching is case-insensitive: lower, UPPER, Title and MiXeD all work.
-        # This prevents silently returning a loosely related article.
-        exact_matches = [
-            page for page in pages
-            if title_matches_topic(page.get("title", ""), topic)
-        ]
-
-        if not exact_matches:
-            return None
-
-        ranked = sorted(
-            exact_matches,
-            key=lambda page: score_article(
-                page.get("title", ""),
-                topic
-            ),
-            reverse=True
-        )
-
-        chosen = ranked[0]
-        title = chosen.get("title", "")
-        relevance = score_article(title, topic)
-
-        body = get_article(title)
-
-        body = html.unescape(body)
-        body = re.sub(r"\s+", " ", body).strip()
+        body = html.unescape(get_article(title))
+        body = re.sub(r"\\s+", " ", body).strip()
 
         if len(body) < 80:
             return None
 
-        return {
+        result = {
             "title": title,
             "body": body,
             "source": "Wikipedia",
@@ -310,8 +339,18 @@ def search_wikipedia(question):
                 + quote(title.replace(" ", "_"))
             ),
             "topic": topic,
-            "relevance": relevance
+            "relevance": score_entity(entity, topic) if entity else 0
         }
+
+        if entity:
+            result["wikidata_id"] = entity["id"]
+            result["entity_description"] = entity["description"]
+            result["entity_label"] = entity["label"]
+            result["wikidata_url"] = (
+                "https://www.wikidata.org/wiki/" + entity["id"]
+            )
+
+        return result
 
     except (requests.RequestException, ValueError, KeyError):
         return None
