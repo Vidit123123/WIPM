@@ -56,7 +56,7 @@ def answer(question):
     # Direct, narrowly scoped factual patterns.
     if re.search(r"\b(ice cube|ice)\b", q) and re.search(
         r"\b(sunlight|sun|warm|heat)\b", q
-    ) and re.search(r"\b(what happen|what will|happen|mel[t]?|melt)\b", q):
+    ) and re.search(r"\b(what happens?|what will happen|happens?|melts?|melt)\b", q):
         return FACTS["ice sunlight"]
 
     if re.search(r"\bwater\b", q) and re.search(
