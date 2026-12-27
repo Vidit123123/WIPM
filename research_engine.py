@@ -1139,12 +1139,18 @@ def research_question(question, topic=None):
     normalized_topic = normalize(topic)
     topic = DEFINITION_TOPIC_ALIASES.get(normalized_topic, topic)
 
+    detailed_request = bool(re.search(
+        r"\\b(in detail|in depth|detailed|more detail|more details|"
+        r"elaborate|thoroughly|comprehensive)\\b",
+        normalize(question)
+    ))
+
     # Built-in definitions must not depend on external article retrieval.
     # Otherwise a valid local explanation is lost whenever every source
     # rejects the topic or the network is unavailable.
     builtin_answer = (
         simple_explanation(topic)
-        if intent in ("definition", "general")
+        if intent in ("definition", "general") and not detailed_request
         else None
     )
     if builtin_answer:
@@ -1207,16 +1213,24 @@ def research_question(question, topic=None):
     if not result:
         return None
 
+    # Preserve the primary article before optional research expansion.
+    primary_body = result.get("body", "")
+
     # Expand short source material with related research topics.
     result = expand_research(topic, result, minimum_words=3000)
 
-    # Use concise built-in educational definitions where available.
-    # These are deliberately non-explicit for age-sensitive subjects.
-    answer = (
-        simple_explanation(topic)
-        if intent in ("definition", "general")
-        else None
-    )
+    # Detailed requests use several sentences from the primary source.
+    # Short definition requests may use concise built-in explanations.
+    if detailed_request:
+        answer = shorten_answer(
+            primary_body, max_sentences=8, max_chars=1500
+        )
+    else:
+        answer = (
+            simple_explanation(topic)
+            if intent in ("definition", "general")
+            else None
+        )
     used_builtin_explanation = bool(answer)
 
     # Keep the book-author example.
