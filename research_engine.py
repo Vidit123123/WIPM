@@ -18,6 +18,8 @@ CORRECTIONS = {
     "photosyntesis": "photosynthesis",
     "photosinthesis": "photosynthesis",
     "pyhton": "python",
+    "proggraming": "programming",
+    "programing": "programming",
     "blackhole": "black hole",
 }
 
@@ -26,6 +28,13 @@ PREFERRED_ENTITIES = {
     "python": "Q28865",
     "the hobbit": None,
     "black hole": None,
+}
+
+# Explicit qualifiers resolve common ambiguous names.
+QUERY_ENTITY_HINTS = {
+    "python snake": "Q271218",
+    "python snakes": "Q271218",
+    "python programming language": "Q28865",
 }
 
 
@@ -57,55 +66,55 @@ def extract_topic(question):
     topic = question.lower().strip()
 
     patterns = [
-        r"\\bwhat is\\b", r"\\bwhat are\\b",
-        r"\\bwho is\\b", r"\\bwho was\\b",
-        r"\\bwho were\\b", r"\\bwho wrote\\b",
-        r"\\bwho invented\\b", r"\\bwho discovered\\b",
-        r"\\bwhen was\\b", r"\\bwhen did\\b",
-        r"\\bwhere is\\b", r"\\bwhere was\\b",
-        r"\\bwhy is\\b", r"\\bwhy does\\b",
-        r"\\bhow does\\b", r"\\bhow do\\b",
-        r"\\bhow did\\b", r"\\bexplain\\b",
-        r"\\bdescribe\\b", r"\\bdefine\\b",
-        r"\\btell me about\\b",
-        r"\\bgive me information about\\b",
-        r"\\binform me about\\b",
+        r"\bwhat is\b", r"\bwhat are\b",
+        r"\bwho is\b", r"\bwho was\b",
+        r"\bwho were\b", r"\bwho wrote\b",
+        r"\bwho invented\b", r"\bwho discovered\b",
+        r"\bwhen was\b", r"\bwhen did\b",
+        r"\bwhere is\b", r"\bwhere was\b",
+        r"\bwhy is\b", r"\bwhy does\b",
+        r"\bhow does\b", r"\bhow do\b",
+        r"\bhow did\b", r"\bexplain\b",
+        r"\bdescribe\b", r"\bdefine\b",
+        r"\btell me about\b",
+        r"\bgive me information about\b",
+        r"\binform me about\b",
     ]
 
     for pattern in patterns:
         topic = re.sub(pattern, " ", topic)
 
     topic = re.sub(
-        r"\\b(to an? \\d+(?:st|nd|rd|th)? grader|"
-        r"for class \\d+|for grade \\d+|"
+        r"\b(to an? \d+(?:st|nd|rd|th)? grader|"
+        r"for class \d+|for grade \d+|"
         r"in simple words|in simple language|"
-        r"briefly|in short|in detail|for beginners)\\b",
+        r"briefly|in short|in detail|for beginners)\b",
         " ",
         topic
     )
 
     topic = re.sub(r"[?!.,]", " ", topic)
-    return re.sub(r"\\s+", " ", topic).strip()
+    return re.sub(r"\s+", " ", topic).strip()
 
 
 def detect_intent(question):
     question = question.lower()
 
-    if re.search(r"\\bwho wrote\\b", question):
+    if re.search(r"\bwho wrote\b", question):
         return "author"
-    if re.search(r"\\bwho invented\\b", question):
+    if re.search(r"\bwho invented\b", question):
         return "inventor"
-    if re.search(r"\\bwho discovered\\b", question):
+    if re.search(r"\bwho discovered\b", question):
         return "discoverer"
-    if re.search(r"\\bwhen\\b", question):
+    if re.search(r"\bwhen\b", question):
         return "date"
-    if re.search(r"\\bwhere\\b", question):
+    if re.search(r"\bwhere\b", question):
         return "location"
-    if re.search(r"\\bwhy\\b", question):
+    if re.search(r"\bwhy\b", question):
         return "reason"
-    if re.search(r"\\bhow\\b", question):
+    if re.search(r"\bhow\b", question):
         return "process"
-    if re.search(r"\\bwhat is\\b|\\bwhat are\\b|\\bdefine\\b", question):
+    if re.search(r"\bwhat is\b|\bwhat are\b|\bdefine\b", question):
         return "definition"
     return "general"
 
@@ -122,7 +131,7 @@ def normalize(text):
         if not unicodedata.combining(character)
     )
     text = re.sub(r"[^a-z0-9]+", " ", text)
-    return re.sub(r"\\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def get_wikidata_results(topic):
@@ -230,7 +239,10 @@ def search_wikidata(topic):
             return None
 
         normalized_topic = normalize(topic)
-        preferred_id = PREFERRED_ENTITIES.get(normalized_topic)
+        preferred_id = QUERY_ENTITY_HINTS.get(
+            normalized_topic,
+            PREFERRED_ENTITIES.get(normalized_topic)
+        )
 
         ranked = sorted(
             entities,
@@ -325,7 +337,7 @@ def search_wikipedia(question):
             title = exact[0].get("title", "")
 
         body = html.unescape(get_article(title))
-        body = re.sub(r"\\s+", " ", body).strip()
+        body = re.sub(r"\s+", " ", body).strip()
 
         if len(body) < 80:
             return None
