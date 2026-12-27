@@ -163,7 +163,7 @@ class Trainer:
         for split in ("train", "val"):
             losses = []
 
-            for _ in range(5):
+            for _ in range(max(1, int(self.config.get('evaluation_batches', 20)))):
                 x, y = self.get_batch(split)
                 _, loss = self.model(x, y)
                 losses.append(loss.item())
