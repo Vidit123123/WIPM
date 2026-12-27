@@ -7,6 +7,8 @@ import threading
 import customtkinter as ctk
 
 import main as core
+import hardware_analyzer
+import model_manager
 
 BG = "#05070f"
 PANEL = "#0a0f1f"
@@ -80,10 +82,13 @@ class WIPMApp(ctk.CTk):
         self.chat_list.grid(row=2, column=0, padx=6, sticky="nsew")
         self.chat_list.grid_columnconfigure(0, weight=1)
 
+        neon_button(side, "AI Model / Hardware", self.open_model_manager).grid(
+            row=3, column=0, padx=14, pady=(8, 4), sticky="ew")
+
         neon_button(
             side, "Help",
             lambda: self.add_message("WIPM", core.HELP_TEXT, "system")
-        ).grid(row=3, column=0, padx=14, pady=14, sticky="ew")
+        ).grid(row=4, column=0, padx=14, pady=(4, 14), sticky="ew")
 
     def build_main(self):
         area = ctk.CTkFrame(self, corner_radius=0, fg_color=BG)
@@ -185,6 +190,78 @@ class WIPMApp(ctk.CTk):
         core.command_new()
         self.load_chat()
         self.set_status(self.status_text())
+
+    def open_model_manager(self):
+        if self.busy:
+            self.set_status("Wait until the current response finishes.")
+            return
+        window = ctk.CTkToplevel(self)
+        window.title("WIPM Adaptive Model Manager")
+        window.geometry("600x540")
+        window.transient(self)
+        window.grab_set()
+        ctk.CTkLabel(window, text="WIPM ADAPTIVE MODEL MANAGER", text_color=NEON,
+            font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=22, pady=(20, 12))
+        try:
+            profile = hardware_analyzer.detect_hardware()
+        except Exception as error:
+            profile = {}
+        lines = [
+            "RAM: " + str(profile.get("ram_total_gb", "Unknown")) + " GB total; available: " + str(profile.get("ram_available_gb", "Unknown")) + " GB",
+            "CPU: " + str(profile.get("cpu", "Unknown")) + " (" + str(profile.get("logical_cores", "?")) + " logical cores)",
+            "GPU: " + str(profile.get("gpu", "Unknown")) + "; VRAM: " + str(profile.get("vram_gb", "Unknown")) + " GB",
+            "Free storage: " + str(profile.get("disk_free_gb", "Unknown")) + " GB",
+        ]
+        ctk.CTkLabel(window, text="\n".join(lines), text_color=TEXT, justify="left").pack(anchor="w", padx=22, pady=8)
+        recommended = model_manager.recommend_model(profile)
+        ctk.CTkLabel(window, text="Recommended model: " + recommended, text_color=NEON).pack(anchor="w", padx=22, pady=(12, 6))
+        ctk.CTkLabel(window, text="Choose from WIPM tested Qwen2.5-Coder options. Sizes are approximate; larger models need more memory.",
+            text_color=MUTED, wraplength=540, justify="left").pack(anchor="w", padx=22, pady=4)
+        choices = list(model_manager.MODEL_CATALOG)
+        current = model_manager.selected_model()
+        selected = ctk.StringVar(value=current if current in choices else recommended)
+        ctk.CTkOptionMenu(window, values=choices, variable=selected, width=300).pack(anchor="w", padx=22, pady=8)
+        installed_label = ctk.CTkLabel(window, text="Installed: " + (", ".join(model_manager.installed_models()) or "None detected"),
+            text_color=MUTED, wraplength=540, justify="left")
+        installed_label.pack(anchor="w", padx=22, pady=6)
+        status = ctk.CTkLabel(window, text=("Ollama is ready." if model_manager.ollama_available() else "Ollama is not running. Install and start it first."),
+            text_color=TEXT, wraplength=540, justify="left")
+        status.pack(anchor="w", padx=22, pady=10)
+        events = queue.Queue()
+        button = neon_button(window, "Download / Use selected model", lambda: start(), filled=True, width=280, height=40)
+        button.pack(anchor="w", padx=22, pady=10)
+        def start():
+            model = selected.get()
+            if not model_manager.ollama_available():
+                status.configure(text="Ollama is not running. Start it and try again.")
+                return
+            button.configure(state="disabled")
+            def worker():
+                try:
+                    if model not in model_manager.installed_models():
+                        model_manager.pull_model(model, progress=lambda value: events.put(("progress", value)))
+                    model_manager.save_selected_model(model)
+                    events.put(("done", model + " is ready and selected."))
+                except Exception as error:
+                    events.put(("error", str(error)))
+            threading.Thread(target=worker, daemon=True).start()
+            poll()
+        def poll():
+            try:
+                while True:
+                    kind, value = events.get_nowait()
+                    status.configure(text=value)
+                    if kind in ("done", "error"):
+                        button.configure(state="normal")
+                        installed_label.configure(text="Installed: " + (", ".join(model_manager.installed_models()) or "None detected"))
+                        if kind == "done":
+                            self.set_status("Model selected: " + selected.get())
+            except queue.Empty:
+                pass
+            if window.winfo_exists() and button.cget("state") == "disabled":
+                window.after(150, poll)
+        ctk.CTkLabel(window, text="Hardware is checked locally and is not uploaded. Ollama must be installed separately. WIPM only downloads a model after you click the button.",
+            text_color=MUTED, wraplength=540, justify="left").pack(anchor="w", padx=22, pady=(8, 18))
 
     # ---------------- messages ----------------
 
