@@ -14,10 +14,12 @@ import operator
 from brain import MAX_INPUT_CHARS, Brain, Intent, Status
 from database import Database
 import appbuilder
+import assistant
 import coder
 import documents
 import followup
 import localcoder
+import officeholder
 
 from topic_extractor import extract_topic
 
@@ -35,7 +37,6 @@ except Exception as common_sense_error:
     COMMON_SENSE_AVAILABLE = False
     COMMON_SENSE_ERROR = str(common_sense_error)
 
-from tokenizer import chat_context_prompt
 
 APP_NAME = "WIPM"
 VERSION = "9.2"
@@ -147,6 +148,7 @@ def generate_offline_response(question):
         )
 
     try:
+        from tokenizer import chat_context_prompt
         history = db.recent_messages(limit=10, conversation_id=active_chat)
         memories = db.get_memories(limit=20)
         prompt = chat_context_prompt(history, memories)
@@ -289,6 +291,10 @@ def get_response(message):
 # TOOLS CONNECTED TO THE BRAIN
 # ============================================================
 
+NO_ANSWER = ("I couldn't answer that. Check that Ollama is running "
+             "(ollama serve) and a model is downloaded.")
+
+
 def answer_with_tools(message):
     """Try common sense, then web research, then the neural model."""
 
@@ -302,13 +308,11 @@ def answer_with_tools(message):
     if localcoder.is_coding(message, previous):
         return localcoder.answer(message, previous)
 
-    if (
-        COMMON_SENSE_AVAILABLE
-        and not SMALL_TALK.match(message.strip())
-    ):
-        common_sense_result = common_sense_answer(message)
-        if common_sense_result:
-            return common_sense_result
+    # Questions about you are answered from saved notes, not the web.
+    if assistant.PERSONAL.search(message) and db.get_memories(limit=1):
+        reply = assistant.ask(db, active_chat, message)
+        if reply:
+            return reply
 
     # "Why is it important?" -> "Why is photosynthesis important?"
     message, topic, unclear = followup.resolve(
@@ -316,6 +320,20 @@ def answer_with_tools(message):
     )
     if unclear:
         return "What does 'it' refer to? Please name the topic."
+
+    # "Who is the ... ?" needs a name, not the article about the job.
+    message = officeholder.expand(message)
+    holder = officeholder.answer(message) or officeholder.owner(message) if web_enabled else None
+    if holder:
+        return holder
+
+    if (
+        COMMON_SENSE_AVAILABLE
+        and not SMALL_TALK.match(message.strip())
+    ):
+        common_sense_result = common_sense_answer(message)
+        if common_sense_result:
+            return common_sense_result
 
     # Your own documents are checked before the web.
     if not SMALL_TALK.match(message.strip()):
@@ -338,14 +356,19 @@ def answer_with_tools(message):
         result = research_multiple(message, topic)
 
         if result == "I couldn't find a sufficiently relevant article.":
-            return localcoder.ask_model(message)
+            # A small model invents names and facts, so never let it guess "who".
+            if re.match(r"\s*(who|when|where)\b", message, re.IGNORECASE):
+                return "I couldn't find a reliable source for that, so I won't guess."
+            return assistant.ask(db, active_chat, message) or NO_ANSWER
 
         if result:
+            if assistant.EXPLAIN.search(message):
+                return assistant.ask(db, active_chat, message, result) or result
             return result
 
         print("[WIPM] Research found nothing. Using the neural model.")
 
-    return generate_offline_response(message)
+    return assistant.ask(db, active_chat, message) or NO_ANSWER
 
 
 # ============================================================
@@ -737,7 +760,7 @@ if __name__ == "__main__":
     try:
         from gui import launch
         launch()
-    except ImportError as error:
-        print("CustomTkinter GUI unavailable:", error)
+    except Exception as error:  # no Tk, or no display
+        print("Window unavailable:", error)
         print("Starting command-line mode instead.")
         main()

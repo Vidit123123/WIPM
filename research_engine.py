@@ -1,6 +1,7 @@
 
 import html
 import re
+import time
 import unicodedata
 from functools import lru_cache
 from urllib.parse import quote
@@ -1217,7 +1218,9 @@ def research_question(question, topic=None):
     primary_body = result.get("body", "")
 
     # Expand short source material with related research topics.
-    result = expand_research(topic, result, minimum_words=3000)
+    # Many extra downloads: only worth it when detail was asked for.
+    if detailed_request:
+        result = expand_research(topic, result, minimum_words=1000)
 
     # Detailed requests use several sentences from the primary source.
     # Short definition requests may use concise built-in explanations.
@@ -1273,6 +1276,24 @@ def research_question(question, topic=None):
 # ============================================================
 # OUTPUT FORMATTING
 # ============================================================
+
+_CACHE = {}
+_research_fresh = research_question
+
+
+def research_question(question, topic=None):
+    """Reuse a successful answer for an hour instead of searching again."""
+    key = (normalize(question), normalize(str(topic or "")))
+    saved = _CACHE.get(key)
+    if saved and time.monotonic() - saved[0] < 3600:
+        return dict(saved[1])
+    result = _research_fresh(question, topic=topic)
+    if result:
+        if len(_CACHE) >= 100:
+            _CACHE.pop(next(iter(_CACHE)))
+        _CACHE[key] = (time.monotonic(), dict(result))
+    return result
+
 
 def format_research(result):
     if not result:

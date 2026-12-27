@@ -48,18 +48,62 @@ def installed_models():
         return []
 
 
-def recommend_model(profile):
-    """Choose conservatively using available RAM, then check disk space separately."""
-    available = profile.get("ram_available_gb")
+# Free memory (GB) each model needs to run without swapping (approximate).
+NEEDS_GB = {
+    "qwen2.5-coder:0.5b": 1.0,
+    "qwen2.5-coder:1.5b": 2.0,
+    "qwen2.5-coder:3b": 3.5,
+    "qwen2.5-coder:7b": 7.0,
+}
+
+
+def explain_recommendation(profile, installed=()):
+    """Return (model, reasons). Weighs memory, speed and disk space."""
+    models = list(NEEDS_GB)  # smallest first
     total = profile.get("ram_total_gb")
     if not total:
-        return DEFAULT_MODEL
-    # Total RAM sets the upper tier; currently available RAM can step it down.
-    if total < 6:
-        return "qwen2.5-coder:1.5b" if (available is None or available >= 2.0) else "qwen2.5-coder:0.5b"
-    if total < 12:
-        return "qwen2.5-coder:3b" if (available is None or available >= 5.0) else "qwen2.5-coder:1.5b"
-    return "qwen2.5-coder:7b" if (available is None or available >= 10.0) else "qwen2.5-coder:3b"
+        return DEFAULT_MODEL, ["Memory could not be read, so this is the default."]
+    available = profile.get("ram_available_gb")
+    cores = profile.get("logical_cores") or 1
+    vram = profile.get("vram_gb") or 0
+
+    # 1. Total memory sets the ceiling.
+    pick = 0 if total < 3.5 else 1 if total < 7 else 2 if total < 14 else 3
+    reasons = [f"{total} GB RAM allows up to {models[pick]}."]
+
+    # 2. Without a usable GPU, the processor limits speed.
+    if vram < 4 and not profile.get("apple_silicon"):
+        cap = 3
+        if cores <= 4:
+            cap = 0 if total < 6 else 1
+        elif cores <= 8:
+            cap = 2
+        if cap < pick:
+            pick = cap
+            reasons.append(f"Smaller for speed: {cores} CPU threads and no usable GPU.")
+
+    # 3. Step down if it will not fit in free memory or graphics memory.
+    before = pick
+    while (pick and available is not None and available < NEEDS_GB[models[pick]]
+           and vram < NEEDS_GB[models[pick]]):
+        pick -= 1
+    if pick < before:
+        reasons.append(f"Smaller because only {available} GB is free now.")
+
+    # 4. A model that is not downloaded yet must fit on the disk.
+    before = pick
+    while (pick and models[pick] not in installed
+           and not model_compatible_with_disk(models[pick], profile)):
+        pick -= 1
+    if pick < before:
+        reasons.append("Smaller because disk space is low.")
+    if models[pick] not in installed and not model_compatible_with_disk(models[pick], profile):
+        reasons.append("Free some disk space before downloading.")
+    return models[pick], reasons
+
+
+def recommend_model(profile):
+    return explain_recommendation(profile)[0]
 
 
 def selected_model():

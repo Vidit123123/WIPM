@@ -283,14 +283,19 @@ class Database:
                 WHERE id = ?
             """, (str(new_content), message_id))
 
-            title = str(new_content).strip().replace("\\n", " ")
+            title = str(new_content).strip().replace("\n", " ")
             if len(title) > 38:
                 title = title[:35] + "..."
+            # Only the first message names the chat.
+            first = self.connection.execute(
+                "SELECT MIN(id) FROM messages WHERE conversation_id = ?",
+                (conversation_id,)).fetchone()[0]
             self.connection.execute("""
                 UPDATE conversations
-                SET title = ?, updated_at = CURRENT_TIMESTAMP
+                SET title = CASE WHEN ? THEN ? ELSE title END,
+                    updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
-            """, (title or "New chat", conversation_id))
+            """, (message_id == first, title or "New chat", conversation_id))
             self.connection.commit()
             return True
 

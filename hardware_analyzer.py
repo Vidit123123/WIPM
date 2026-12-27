@@ -4,6 +4,7 @@ Uses local operating-system information only. No hardware data is uploaded.
 """
 import os
 import platform
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -42,8 +43,12 @@ def _memory_gb():
                 }
         if system == "Darwin":
             total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip())
-            page = int(subprocess.check_output(["vm_stat"], text=True).split("Pages free:")[1].splitlines()[0].strip().replace(".", "")) * 4096
-            return {"ram_total_gb": round(total / 1024**3, 2), "ram_available_gb": round(page / 1024**3, 2)}
+            stats = subprocess.check_output(["vm_stat"], text=True)
+            size = int(re.search(r"page size of (\d+)", stats).group(1))
+            pages = sum(int(n) for n in re.findall(
+                r"Pages (?:free|inactive|speculative):\s+(\d+)", stats))
+            return {"ram_total_gb": round(total / 1024**3, 2),
+                    "ram_available_gb": round(pages * size / 1024**3, 2)}
     except (OSError, ValueError, IndexError, KeyError, subprocess.SubprocessError):
         pass
     return {"ram_total_gb": None, "ram_available_gb": None}
@@ -96,8 +101,12 @@ def _gpu_info():
 def detect_hardware():
     """Return a local hardware profile, including free space on the home drive."""
     profile = {"os": platform.platform(), **_memory_gb(), **_cpu_info(), **_gpu_info()}
+    profile["apple_silicon"] = (platform.system() == "Darwin"
+                                and platform.machine() == "arm64")
+    folders = [os.environ.get("OLLAMA_MODELS"), "/usr/share/ollama", str(Path.home())]
+    folder = next(f for f in folders if f and os.path.isdir(f))
     try:
-        usage = shutil.disk_usage(Path.home())
+        usage = shutil.disk_usage(folder)
         profile["disk_free_gb"] = round(usage.free / 1024**3, 2)
     except OSError:
         profile["disk_free_gb"] = None

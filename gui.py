@@ -1,6 +1,4 @@
 """CustomTkinter graphical interface for WIPM, neon blue theme."""
-import contextlib
-import io
 import queue
 import threading
 
@@ -51,6 +49,9 @@ class WIPMApp(ctk.CTk):
         self.grid_rowconfigure(0, weight=1)
         self.build_sidebar()
         self.build_main()
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            self.bind_all("<Button-4>", lambda e: self.wheel(e, -1), add="+")
+            self.bind_all("<Button-5>", lambda e: self.wheel(e, 1), add="+")
 
         self.load_chat()
         self.input.focus()
@@ -115,13 +116,12 @@ class WIPMApp(ctk.CTk):
         composer.grid(row=2, column=0, sticky="ew", padx=40, pady=(8, 4))
         composer.grid_columnconfigure(0, weight=1)
 
-        self.input = ctk.CTkEntry(
-            composer, placeholder_text="Ask WIPM anything...",
-            height=44, border_width=0, fg_color=CARD, text_color=TEXT,
-            placeholder_text_color=MUTED, font=ctk.CTkFont(size=14)
+        self.input = ctk.CTkTextbox(
+            composer, height=64, wrap="word", border_width=0, fg_color=CARD,
+            text_color=TEXT, font=ctk.CTkFont(size=14)
         )
         self.input.grid(row=0, column=0, padx=(18, 8), pady=8, sticky="ew")
-        self.input.bind("<Return>", lambda _event: self.send_message())
+        self.input.bind("<Return>", self.on_enter)
 
         self.send_button = neon_button(
             composer, "Send ➤", self.send_message, filled=True,
@@ -132,6 +132,12 @@ class WIPMApp(ctk.CTk):
             area, text=self.status_text(), text_color=MUTED,
             font=ctk.CTkFont(size=11))
         self.status.grid(row=3, column=0, pady=(0, 8))
+
+    def wheel(self, event, step):
+        for frame in (self.chat, self.chat_list):
+            canvas = frame._parent_canvas
+            if str(event.widget).startswith(str(frame)) and canvas.yview() != (0.0, 1.0):
+                canvas.yview_scroll(step * 20, "units")
 
     # ---------------- chats ----------------
 
@@ -177,7 +183,7 @@ class WIPMApp(ctk.CTk):
         if self.busy:
             return
         self.editing_message = None
-        self.input.delete(0, "end")
+        self.input.delete("1.0", "end")
         core.command_open(chat_id)
         self.load_chat()
         self.set_status(self.status_text())
@@ -186,7 +192,7 @@ class WIPMApp(ctk.CTk):
         if self.busy:
             return
         self.editing_message = None
-        self.input.delete(0, "end")
+        self.input.delete("1.0", "end")
         core.command_new()
         self.load_chat()
         self.set_status(self.status_text())
@@ -197,9 +203,8 @@ class WIPMApp(ctk.CTk):
             return
         window = ctk.CTkToplevel(self)
         window.title("WIPM Adaptive Model Manager")
-        window.geometry("600x540")
+        window.geometry("600x640")
         window.transient(self)
-        window.grab_set()
         ctk.CTkLabel(window, text="WIPM ADAPTIVE MODEL MANAGER", text_color=NEON,
             font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=22, pady=(20, 12))
         try:
@@ -213,10 +218,13 @@ class WIPMApp(ctk.CTk):
             "Free storage: " + str(profile.get("disk_free_gb", "Unknown")) + " GB",
         ]
         ctk.CTkLabel(window, text="\n".join(lines), text_color=TEXT, justify="left").pack(anchor="w", padx=22, pady=8)
-        recommended = model_manager.recommend_model(profile)
+        recommended, reasons = model_manager.explain_recommendation(
+            profile, model_manager.installed_models())
         ctk.CTkLabel(window, text="Recommended model: " + recommended, text_color=NEON).pack(anchor="w", padx=22, pady=(12, 6))
         ctk.CTkLabel(window, text="Choose from WIPM tested Qwen2.5-Coder options. Sizes are approximate; larger models need more memory.",
             text_color=MUTED, wraplength=540, justify="left").pack(anchor="w", padx=22, pady=4)
+        ctk.CTkLabel(window, text="\n".join(reasons), text_color=TEXT,
+            wraplength=540, justify="left").pack(anchor="w", padx=22)
         choices = list(model_manager.MODEL_CATALOG)
         current = model_manager.selected_model()
         selected = ctk.StringVar(value=current if current in choices else recommended)
@@ -319,9 +327,15 @@ class WIPMApp(ctk.CTk):
                 ).pack(anchor="w", padx=16, pady=(0, 6))
                 body = parts[2].strip() if len(parts) > 2 else ""
 
-        self.make_label(
-            bubble, body, text_color=TEXT, font=ctk.CTkFont(size=14)
-        ).pack(anchor="w", padx=16, pady=(0, 6))
+        # Text between ``` marks is shown as code.
+        for number, part in enumerate(body.split("```")):
+            code = number % 2 == 1
+            part = (part.removeprefix("python") if code else part).strip("\n")
+            if part.strip():
+                self.make_label(
+                    bubble, part, text_color="#9ff0c8" if code else TEXT,
+                    font=ctk.CTkFont(family="monospace" if code else None, size=14)
+                ).pack(anchor="w", padx=16, pady=(0, 6))
 
         actions = ctk.CTkFrame(bubble, fg_color="transparent")
         actions.pack(anchor="e", padx=10, pady=(0, 8))
@@ -347,8 +361,8 @@ class WIPMApp(ctk.CTk):
         if self.busy:
             return
         self.editing_message = message
-        self.input.delete(0, "end")
-        self.input.insert(0, message)
+        self.input.delete("1.0", "end")
+        self.input.insert("1.0", message)
         self.input.focus()
         self.set_status("Editing message: change it, then press Send.")
 
@@ -357,57 +371,54 @@ class WIPMApp(ctk.CTk):
 
     # ---------------- sending ----------------
 
-    def send_message(self):
-        if self.busy:
-            return
-        message = self.input.get().strip()
-        if not message:
-            return
-        self.input.delete(0, "end")
+    def on_enter(self, event):
+        if event.state & 0x1:  # Shift+Enter: new line
+            return None
+        self.send_message()
+        return "break"
 
-        previous_chat = core.active_chat
-        command_result = core.process_command(message)
-        if command_result == "EXIT":
+    def send_message(self):
+        message = self.input.get("1.0", "end").strip()
+        if self.busy or not message:
+            return
+        if message.lower() in ("/exit", "/quit", "exit", "quit"):
             self.close_app()
             return
-        if command_result is not None:
+        self.input.delete("1.0", "end")
+        command = message.startswith("/")
+
+        if message.split()[0].lower() in ("/new", "/open"):
             self.editing_message = None
-            if core.active_chat != previous_chat:  # /new or /open
-                self.load_chat()
-            else:
-                self.add_message("YOU", message, "user")
-                self.add_message("WIPM", command_result, "system")
-                self.refresh_chat_list()
-            self.set_status(self.status_text())
+            result = core.process_command(message)
+            self.load_chat()
+            self.set_status(result)
             return
 
-        if self.editing_message is not None:
-            old_message, self.editing_message = self.editing_message, None
-            if not core.db.edit_last_user_message(
-                old_message, message, core.active_chat
-            ):
-                self.add_message("WIPM", "Couldn't find that message to edit.", "system")
-                return
+        if command:
+            self.editing_message = None
+            self.add_message("YOU", message, "user")
         else:
-            core.db.save_message("user", message, core.active_chat)
+            old, self.editing_message = self.editing_message, None
+            if not (old and core.db.edit_last_user_message(
+                    old, message, core.active_chat)):
+                core.db.save_message("user", message, core.active_chat)
+            self.load_chat()
 
-        self.load_chat()
         self.busy = True
-        self.input.configure(state="disabled")
         self.send_button.configure(state="disabled")
-        self.set_status("WIPM is thinking…")
+        self.set_status("Working…" if command else "WIPM is thinking…")
         self.thinking = self.add_message("WIPM", "Thinking…", "system")
-
         threading.Thread(
-            target=self.answer_in_background, args=(message,), daemon=True
+            target=self.answer_in_background, args=(message, command), daemon=True
         ).start()
 
-    def answer_in_background(self, message):
-        # Keep technical research logs out of the window.
+    def answer_in_background(self, message, command):
+        # /train, /solve and /app are slow, so commands run here too.
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                answer = core.get_response(message)
-            self.events.put(("answer", answer))
+            if command:
+                self.events.put(("command", str(core.process_command(message))))
+            else:
+                self.events.put(("answer", str(core.get_response(message))))
         except Exception as error:
             self.events.put(("error", str(error)))
 
@@ -422,11 +433,12 @@ class WIPMApp(ctk.CTk):
                 if event == "answer":
                     self.add_message("WIPM", result, "assistant")
                     core.db.save_message("assistant", str(result), core.active_chat)
+                elif event == "command":
+                    self.add_message("WIPM", result, "system")
                 else:
                     self.add_message("WIPM error", result, "system")
 
                 self.busy = False
-                self.input.configure(state="normal")
                 self.send_button.configure(state="normal")
                 self.set_status(self.status_text())
                 self.refresh_chat_list()

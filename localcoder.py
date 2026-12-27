@@ -7,6 +7,7 @@ Only talks to 127.0.0.1. Generated code is never run.
 import json
 import os
 import re
+import threading
 import urllib.error
 import urllib.request
 
@@ -58,11 +59,15 @@ def is_coding(message: str, previous: str = "") -> bool:
     )
 
 
-def ask_model(prompt: str) -> str:
+listener = threading.local()  # web.py sets .send to receive words live
+
+
+def ask_model(prompt: str, system: str = SYSTEM) -> str:
     """Send one prompt to the local model and return its reply or a clear error."""
     model = _model_name()
+    send = getattr(listener, "send", None)
     body = json.dumps({
-        "model": model, "system": SYSTEM, "prompt": prompt, "stream": False,
+        "model": model, "system": system, "prompt": prompt, "stream": bool(send),
         # Small limits suit a computer with little memory.
         "options": {"num_ctx": 2048, "num_predict": 600, "temperature": 0.2},
     }).encode()
@@ -70,7 +75,17 @@ def ask_model(prompt: str) -> str:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
-            reply = str(json.load(response).get("response", "")).strip()
+            if send:
+                parts = []
+                for line in response:
+                    event = json.loads(line)
+                    if event.get("error"):
+                        raise ValueError(event["error"])
+                    parts.append(event.get("response", ""))
+                    send(parts[-1])
+                reply = "".join(parts).strip()
+            else:
+                reply = str(json.load(response).get("response", "")).strip()
     except (OSError, ValueError) as error:
         print(f"[WIPM] Local model ({model}) failed: {error}")
         if isinstance(error, TimeoutError):
