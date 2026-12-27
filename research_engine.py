@@ -344,8 +344,8 @@ def get_article(title):
     return ""
 
 
-def search_wikipedia(question):
-    topic = extract_topic(question) or question.strip()
+def search_wikipedia(question, topic=None):
+    topic = str(topic or extract_topic(question) or question).strip()
 
     try:
         entity = search_wikidata(topic)
@@ -562,11 +562,11 @@ def search_wikidata_source(topic):
     }
 
 
-def select_best_source(question):
-    """Search all five sites and reject weak or misleading matches."""
-    topic = extract_topic(question) or question.strip()
+def select_best_source(question, topic=None):
+    """Search all five sites using the supplied cleaned topic."""
+    topic = str(topic or extract_topic(question) or question).strip()
     searches = (
-        lambda: search_wikipedia(question),
+        lambda: search_wikipedia(question, topic),
         lambda: search_wikidata_source(topic),
         lambda: search_dbpedia(topic),
         lambda: search_mediawiki_site(
@@ -726,7 +726,7 @@ def research_question(question, topic=None):
         result["intent"] = "location"
         return result
 
-    result = select_best_source(question)
+    result = select_best_source(question, topic)
 
     if not result:
         return None
