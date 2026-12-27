@@ -1,6 +1,4 @@
 """CustomTkinter graphical interface for WIPM."""
-import contextlib
-import io
 import queue
 import threading
 import customtkinter as ctk
@@ -10,73 +8,90 @@ import main as core
 class WIPMApp(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.title("WIPM V-9.2")
-        self.geometry("1050x700")
-        self.minsize(720, 500)
+        self.title("WIPM | Personal AI Assistant")
+        self.geometry("1100x760")
+        self.minsize(760, 560)
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
+
         self.events = queue.Queue()
         self.busy = False
+        self.message_rows = 0
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
+        # Header
         header = ctk.CTkFrame(self, corner_radius=0)
         header.grid(row=0, column=0, sticky="ew")
         header.grid_columnconfigure(0, weight=1)
+
+        brand = ctk.CTkFrame(header, fg_color="transparent")
+        brand.grid(row=0, column=0, padx=22, pady=13, sticky="w")
         ctk.CTkLabel(
-            header, text="WIPM", font=ctk.CTkFont(size=25, weight="bold")
-        ).grid(row=0, column=0, padx=20, pady=(12, 0), sticky="w")
+            brand, text="WIPM", font=ctk.CTkFont(size=27, weight="bold")
+        ).pack(anchor="w")
         ctk.CTkLabel(
-            header, text="Your personal AI research assistant",
-            text_color="gray"
-        ).grid(row=1, column=0, padx=21, pady=(0, 12), sticky="w")
+            brand, text="Personal AI research assistant",
+            font=ctk.CTkFont(size=12), text_color=("gray65", "gray65")
+        ).pack(anchor="w")
+
         self.web_button = ctk.CTkButton(
-            header, text=self.web_button_text(), width=145,
+            header, text=self.web_button_text(), width=155, height=36,
             command=self.toggle_web
         )
-        self.web_button.grid(row=0, column=1, rowspan=2, padx=20, pady=15)
+        self.web_button.grid(row=0, column=1, padx=(8, 20), pady=18)
 
-        self.chat = ctk.CTkTextbox(
-            self, wrap="word", font=ctk.CTkFont(size=14), corner_radius=10
+        # Conversation area
+        self.chat = ctk.CTkScrollableFrame(
+            self, corner_radius=0, fg_color=("gray95", "#17191f")
         )
-        self.chat.grid(row=1, column=0, padx=18, pady=15, sticky="nsew")
-        self.chat.configure(state="disabled")
+        self.chat.grid(row=1, column=0, sticky="nsew", padx=0, pady=0)
+        self.chat.grid_columnconfigure(0, weight=1)
+        self.chat.grid_columnconfigure(1, weight=1)
 
-        bottom = ctk.CTkFrame(self, corner_radius=10)
-        bottom.grid(row=2, column=0, padx=18, pady=(0, 12), sticky="ew")
-        bottom.grid_columnconfigure(0, weight=1)
+        # Composer
+        composer = ctk.CTkFrame(self, corner_radius=0)
+        composer.grid(row=2, column=0, sticky="ew")
+        composer.grid_columnconfigure(0, weight=1)
+
         self.input = ctk.CTkEntry(
-            bottom, placeholder_text="Message WIPM...", height=42,
-            font=ctk.CTkFont(size=14)
+            composer, placeholder_text="Ask WIPM anything...",
+            height=46, font=ctk.CTkFont(size=14)
         )
-        self.input.grid(row=0, column=0, padx=(10, 8), pady=10, sticky="ew")
+        self.input.grid(row=0, column=0, padx=(18, 9), pady=(13, 8), sticky="ew")
         self.input.bind("<Return>", lambda _event: self.send_message())
+
         self.send_button = ctk.CTkButton(
-            bottom, text="Send", width=90, height=42,
+            composer, text="Send  ➤", width=105, height=46,
             command=self.send_message
         )
-        self.send_button.grid(row=0, column=1, padx=(0, 10), pady=10)
+        self.send_button.grid(row=0, column=1, padx=(0, 18), pady=(13, 8))
 
-        footer = ctk.CTkFrame(self, fg_color="transparent")
-        footer.grid(row=3, column=0, padx=18, pady=(0, 10), sticky="ew")
-        footer.grid_columnconfigure(0, weight=1)
+        controls = ctk.CTkFrame(composer, fg_color="transparent")
+        controls.grid(row=1, column=0, columnspan=2, padx=18, pady=(0, 10), sticky="ew")
+        controls.grid_columnconfigure(0, weight=1)
+
         self.status = ctk.CTkLabel(
-            footer, text=self.status_text(), text_color="gray"
+            controls, text=self.status_text(), anchor="w",
+            font=ctk.CTkFont(size=11), text_color=("gray45", "gray65")
         )
         self.status.grid(row=0, column=0, sticky="w")
-        ctk.CTkButton(
-            footer, text="New Chat", width=100, command=self.new_chat
-        ).grid(row=0, column=1, padx=(8, 0))
-        ctk.CTkButton(
-            footer, text="Help", width=70,
-            command=lambda: self.show_message(core.HELP_TEXT)
-        ).grid(row=0, column=2, padx=(8, 0))
 
-        self.show_message(
-            "WIPM V-9.2 is ready.\nWeb research: "
-            + ("ON" if core.web_enabled else "OFF")
-            + "\nType /help for available commands."
+        ctk.CTkButton(
+            controls, text="＋ New chat", width=105, height=28,
+            command=self.new_chat
+        ).grid(row=0, column=1, padx=(6, 0))
+        ctk.CTkButton(
+            controls, text="Help", width=65, height=28,
+            command=lambda: self.add_message("WIPM", core.HELP_TEXT, "system")
+        ).grid(row=0, column=2, padx=(6, 0))
+
+        self.add_message(
+            "WIPM",
+            "Welcome! I'm WIPM, your personal AI research assistant.\n"
+            "Ask a question or enable Web Research for sourced answers.",
+            "assistant"
         )
         self.input.focus()
         self.after(100, self.process_events)
@@ -86,28 +101,66 @@ class WIPMApp(ctk.CTk):
         return "Web Research: " + ("ON" if core.web_enabled else "OFF")
 
     def status_text(self):
-        return "Neural model: loads when needed  |  Web research: " + (
+        return "Ready  •  Neural model loads when needed  •  Web research " + (
             "ON" if core.web_enabled else "OFF"
         )
 
-    def show_message(self, message):
-        self.chat.configure(state="normal")
-        self.chat.insert("end", str(message).rstrip() + "\n\n")
-        self.chat.see("end")
-        self.chat.configure(state="disabled")
+    def add_message(self, sender, message, kind="assistant"):
+        row = ctk.CTkFrame(self.chat, fg_color="transparent")
+        row.grid(
+            row=self.message_rows, column=0, columnspan=2,
+            sticky="ew", padx=18, pady=(12, 2)
+        )
+        row.grid_columnconfigure(0, weight=1)
+        row.grid_columnconfigure(1, weight=1)
+
+        is_user = kind == "user"
+        bubble = ctk.CTkFrame(
+            row,
+            corner_radius=14,
+            fg_color=("#dcecff", "#203b5b") if is_user
+            else ("white", "#242832") if kind == "assistant"
+            else ("#eeeeee", "#30343d")
+        )
+        bubble.grid(
+            row=0, column=1 if is_user else 0,
+            sticky="e" if is_user else "w",
+            padx=(70, 0) if is_user else (0, 70)
+        )
+
+        ctk.CTkLabel(
+            bubble, text=sender,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=("#2563a6", "#8dbfff") if is_user
+            else ("#333333", "#aebbd0")
+        ).pack(anchor="w", padx=14, pady=(10, 2))
+
+        ctk.CTkLabel(
+            bubble, text=str(message).strip(),
+            justify="left", anchor="w", wraplength=760,
+            font=ctk.CTkFont(size=14),
+            text_color=("#172033", "#f0f2f6")
+        ).pack(anchor="w", padx=14, pady=(0, 11))
+
+        self.message_rows += 1
+        self.after(50, lambda: self.chat._parent_canvas.yview_moveto(1.0))
+
+    def set_status(self, message):
+        self.status.configure(text=message)
 
     def toggle_web(self):
         result = core.process_command("/web")
         self.web_button.configure(text=self.web_button_text())
-        self.status.configure(text=self.status_text())
-        self.show_message("WIPM: " + str(result))
+        self.set_status(self.status_text())
+        self.add_message("WIPM", result, "system")
 
     def new_chat(self):
         result = core.command_new()
-        self.chat.configure(state="normal")
-        self.chat.delete("1.0", "end")
-        self.chat.configure(state="disabled")
-        self.show_message("WIPM: " + result)
+        for widget in self.chat.winfo_children():
+            widget.destroy()
+        self.message_rows = 0
+        self.add_message("WIPM", result, "system")
+        self.set_status(self.status_text())
 
     def send_message(self):
         if self.busy:
@@ -115,29 +168,36 @@ class WIPMApp(ctk.CTk):
         message = self.input.get().strip()
         if not message:
             return
+
         self.input.delete(0, "end")
-        self.show_message("YOU: " + message)
+        self.add_message("YOU", message, "user")
 
         command_result = core.process_command(message)
         if command_result == "EXIT":
             self.close_app()
             return
         if command_result is not None:
-            self.show_message("WIPM: " + str(command_result))
+            self.add_message("WIPM", command_result, "system")
             self.web_button.configure(text=self.web_button_text())
-            self.status.configure(text=self.status_text())
+            self.set_status(self.status_text())
             return
 
         core.db.save_message("user", message, core.active_chat)
         self.busy = True
         self.input.configure(state="disabled")
         self.send_button.configure(state="disabled")
-        self.status.configure(text="WIPM is thinking...")
+        self.set_status("WIPM is thinking…")
+        self.add_message("WIPM", "Thinking…", "system")
+        self.thinking_row = self.message_rows - 1
+
         threading.Thread(
             target=self.answer_in_background, args=(message,), daemon=True
         ).start()
 
     def answer_in_background(self, message):
+        import contextlib
+        import io
+
         captured = io.StringIO()
         try:
             with contextlib.redirect_stdout(captured):
@@ -150,17 +210,40 @@ class WIPMApp(ctk.CTk):
         try:
             while True:
                 event, result, logs = self.events.get_nowait()
-                if logs.strip():
-                    self.show_message(logs.strip())
+
+                # Keep technical research logs out of the conversation.
+                # Show a concise progress/status line instead.
+                log_lines = [line.strip() for line in logs.splitlines() if line.strip()]
+                if log_lines:
+                    latest = log_lines[-1]
+                    if "Researching question" in logs:
+                        self.set_status("Searching knowledge sources…")
+                    elif "Extracted topic" in logs:
+                        topic_line = next(
+                            (line for line in log_lines if "Extracted topic:" in line),
+                            latest
+                        )
+                        self.set_status(topic_line.replace("[WIPM]", "").strip())
+                    else:
+                        self.set_status(latest.replace("[WIPM]", "").strip())
+
+                # Remove the temporary thinking message.
+                if hasattr(self, "thinking_row"):
+                    children = self.chat.winfo_children()
+                    if self.thinking_row < len(children):
+                        children[self.thinking_row].destroy()
+                    del self.thinking_row
+
                 if event == "answer":
-                    self.show_message("WIPM: " + str(result))
+                    self.add_message("WIPM", result, "assistant")
                     core.db.save_message("assistant", str(result), core.active_chat)
                 else:
-                    self.show_message("WIPM ERROR: " + result)
+                    self.add_message("WIPM error", result, "system")
+
                 self.busy = False
                 self.input.configure(state="normal")
                 self.send_button.configure(state="normal")
-                self.status.configure(text=self.status_text())
+                self.set_status(self.status_text())
                 self.input.focus()
         except queue.Empty:
             pass
