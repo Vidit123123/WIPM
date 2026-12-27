@@ -7,6 +7,8 @@ from functools import lru_cache
 from urllib.parse import quote
 
 import requests
+from bs4 import BeautifulSoup
+from ddgs import DDGS
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -578,10 +580,70 @@ def search_wikidata_source(topic):
     }
 
 
+def search_duckduckgo_source(topic):
+    """Search DuckDuckGo and retrieve the most relevant readable result."""
+    try:
+        search_results = list(DDGS().text(
+            topic,
+            max_results=6,
+            safesearch="moderate",
+        ))
+    except Exception:
+        return None
+
+    candidates = []
+    for item in search_results:
+        title = str(item.get("title", "")).strip()
+        url = str(item.get("href", "")).strip()
+        snippet = str(item.get("body", "")).strip()
+
+        if not title or not url or not url.startswith(("http://", "https://")):
+            continue
+
+        body = snippet
+        try:
+            response = SESSION.get(url, timeout=10, allow_redirects=True)
+            response.raise_for_status()
+            content_type = response.headers.get("Content-Type", "").lower()
+            if "text/html" in content_type:
+                soup = BeautifulSoup(response.text, "html.parser")
+                for element in soup(["script", "style", "nav", "footer",
+                                     "header", "aside", "form", "noscript"]):
+                    element.decompose()
+
+                article = soup.find("article") or soup.find("main") or soup.body
+                if article:
+                    extracted = " ".join(article.stripped_strings)
+                    if len(extracted) > len(body):
+                        body = extracted[:12000]
+        except requests.RequestException:
+            pass
+
+        body = html.unescape(re.sub(r"\s+", " ", body)).strip()
+        if len(body) < 40:
+            continue
+
+        score = relevance_score(topic, title, body)
+        candidates.append({
+            "title": title,
+            "body": body,
+            "source": "DuckDuckGo",
+            "url": url,
+            "topic": topic,
+            "relevance": score,
+        })
+
+    if not candidates:
+        return None
+
+    return max(candidates, key=lambda result: result["relevance"])
+
+
 def select_best_source(question, topic=None):
-    """Search all five sites using the supplied cleaned topic."""
+    """Search six providers using the supplied cleaned topic."""
     topic = str(topic or extract_topic(question) or question).strip()
     searches = (
+        lambda: search_duckduckgo_source(topic),
         lambda: search_wikipedia(question, topic),
         lambda: search_wikidata_source(topic),
         lambda: search_dbpedia(topic),
