@@ -60,7 +60,7 @@ def answer(question):
         return FACTS["ice sunlight"]
 
     if re.search(r"\bwater\b", q) and re.search(
-        r"\b(freez|ice)\b", q
+        r"\b(freez\w*|ice)\b", q
     ):
         return FACTS["water freezing"]
 

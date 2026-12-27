@@ -1,188 +1,262 @@
-"""CustomTkinter graphical interface for WIPM."""
+"""CustomTkinter graphical interface for WIPM, neon blue theme."""
+import contextlib
+import io
 import queue
 import threading
+
 import customtkinter as ctk
+
 import main as core
+
+BG = "#05070f"
+PANEL = "#0a0f1f"
+CARD = "#0f172e"
+USER_CARD = "#0b2a4a"
+NEON = "#00d4ff"
+NEON_HOVER = "#5ce6ff"
+EDGE = "#12507a"
+TEXT = "#e8f6ff"
+MUTED = "#7f9bb8"
+
+
+def neon_button(parent, text, command, filled=False, **options):
+    """A button in the theme: solid neon, or outlined."""
+    return ctk.CTkButton(
+        parent, text=text, command=command,
+        fg_color=NEON if filled else "transparent",
+        hover_color=NEON_HOVER if filled else USER_CARD,
+        text_color=BG if filled else NEON,
+        border_color=NEON if filled else EDGE,
+        border_width=1, corner_radius=10, **options
+    )
 
 
 class WIPMApp(ctk.CTk):
     def __init__(self):
-        super().__init__()
+        ctk.set_appearance_mode("dark")
+        super().__init__(fg_color=BG)
         self.title("WIPM | Personal AI Assistant")
         self.geometry("1100x760")
-        self.minsize(760, 560)
-        ctk.set_appearance_mode("dark")
-        ctk.set_default_color_theme("blue")
+        self.minsize(820, 560)
 
         self.events = queue.Queue()
         self.busy = False
-        self.message_rows = 0
         self.editing_message = None
+        self.thinking = None
+        self.bubble_labels = []
 
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self.build_sidebar()
+        self.build_main()
 
-        # Header
-        header = ctk.CTkFrame(self, corner_radius=0)
-        header.grid(row=0, column=0, sticky="ew")
-        header.grid_columnconfigure(0, weight=1)
-
-        brand = ctk.CTkFrame(header, fg_color="transparent")
-        brand.grid(row=0, column=0, padx=22, pady=13, sticky="w")
-        ctk.CTkLabel(
-            brand, text="WIPM", font=ctk.CTkFont(size=27, weight="bold")
-        ).pack(anchor="w")
-        ctk.CTkLabel(
-            brand, text="Personal AI research assistant",
-            font=ctk.CTkFont(size=12), text_color=("gray65", "gray65")
-        ).pack(anchor="w")
-
-        self.web_status = ctk.CTkLabel(
-            header,
-            text="● WEB RESEARCH ON" if core.RESEARCH_AVAILABLE
-            else "● WEB RESEARCH UNAVAILABLE",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=("#168a55", "#55d69a") if core.RESEARCH_AVAILABLE
-            else ("#b7791f", "#f0b35a")
-        )
-        self.web_status.grid(row=0, column=1, padx=22, pady=18)
-
-        # Conversation area
-        self.chat = ctk.CTkScrollableFrame(
-            self, corner_radius=0, fg_color=("gray95", "#17191f")
-        )
-        self.chat.grid(row=1, column=0, sticky="nsew", padx=0, pady=0)
-        self.chat.grid_columnconfigure(0, weight=1)
-        self.chat.grid_columnconfigure(1, weight=1)
-
-        # Composer
-        composer = ctk.CTkFrame(self, corner_radius=0)
-        composer.grid(row=2, column=0, sticky="ew")
-        composer.grid_columnconfigure(0, weight=1)
-
-        self.input = ctk.CTkEntry(
-            composer, placeholder_text="Ask WIPM anything...",
-            height=46, font=ctk.CTkFont(size=14)
-        )
-        self.input.grid(row=0, column=0, padx=(18, 9), pady=(13, 8), sticky="ew")
-        self.input.bind("<Return>", lambda _event: self.send_message())
-
-        self.send_button = ctk.CTkButton(
-            composer, text="Send  ➤", width=105, height=46,
-            command=self.send_message
-        )
-        self.send_button.grid(row=0, column=1, padx=(0, 18), pady=(13, 8))
-
-        controls = ctk.CTkFrame(composer, fg_color="transparent")
-        controls.grid(row=1, column=0, columnspan=2, padx=18, pady=(0, 10), sticky="ew")
-        controls.grid_columnconfigure(0, weight=1)
-
-        self.status = ctk.CTkLabel(
-            controls, text=self.status_text(), anchor="w",
-            font=ctk.CTkFont(size=11), text_color=("gray45", "gray65")
-        )
-        self.status.grid(row=0, column=0, sticky="w")
-
-        ctk.CTkButton(
-            controls, text="＋ New chat", width=105, height=28,
-            command=self.new_chat
-        ).grid(row=0, column=1, padx=(6, 0))
-        ctk.CTkButton(
-            controls, text="Help", width=65, height=28,
-            command=lambda: self.add_message("WIPM", core.HELP_TEXT, "system")
-        ).grid(row=0, column=2, padx=(6, 0))
-
-        self.add_message(
-            "WIPM",
-            "Welcome! I'm WIPM, your personal AI research assistant.\n"
-            "Ask a question. Web research is always enabled for factual queries.",
-            "assistant"
-        )
+        self.load_chat()
         self.input.focus()
         self.after(100, self.process_events)
         self.protocol("WM_DELETE_WINDOW", self.close_app)
 
+    # ---------------- layout ----------------
+
+    def build_sidebar(self):
+        side = ctk.CTkFrame(self, width=240, corner_radius=0, fg_color=PANEL)
+        side.grid(row=0, column=0, sticky="nsew")
+        side.grid_propagate(False)
+        side.grid_columnconfigure(0, weight=1)
+        side.grid_rowconfigure(2, weight=1)
+
+        ctk.CTkLabel(
+            side, text="⚡ WIPM", text_color=NEON,
+            font=ctk.CTkFont(size=28, weight="bold")
+        ).grid(row=0, column=0, padx=18, pady=(20, 14), sticky="w")
+
+        neon_button(side, "＋  New chat", self.new_chat, filled=True, height=38).grid(
+            row=1, column=0, padx=14, pady=(0, 10), sticky="ew")
+
+        self.chat_list = ctk.CTkScrollableFrame(
+            side, fg_color="transparent", label_text="Your chats",
+            label_fg_color=PANEL, label_text_color=MUTED,
+            scrollbar_button_color=EDGE, scrollbar_button_hover_color=NEON
+        )
+        self.chat_list.grid(row=2, column=0, padx=6, sticky="nsew")
+        self.chat_list.grid_columnconfigure(0, weight=1)
+
+        neon_button(
+            side, "Help",
+            lambda: self.add_message("WIPM", core.HELP_TEXT, "system")
+        ).grid(row=3, column=0, padx=14, pady=14, sticky="ew")
+
+    def build_main(self):
+        area = ctk.CTkFrame(self, corner_radius=0, fg_color=BG)
+        area.grid(row=0, column=1, sticky="nsew")
+        area.grid_columnconfigure(0, weight=1)
+        area.grid_rowconfigure(1, weight=1)
+
+        # Glowing line along the top
+        ctk.CTkFrame(area, height=2, corner_radius=0, fg_color=NEON).grid(
+            row=0, column=0, sticky="ew")
+
+        self.chat = ctk.CTkScrollableFrame(
+            area, corner_radius=0, fg_color=BG,
+            scrollbar_button_color=EDGE, scrollbar_button_hover_color=NEON
+        )
+        self.chat.grid(row=1, column=0, sticky="nsew")
+        self.chat.grid_columnconfigure(0, weight=1)
+        self.chat.bind("<Configure>", self.rewrap, add="+")
+
+        composer = ctk.CTkFrame(
+            area, corner_radius=22, fg_color=CARD,
+            border_width=2, border_color=NEON
+        )
+        composer.grid(row=2, column=0, sticky="ew", padx=40, pady=(8, 4))
+        composer.grid_columnconfigure(0, weight=1)
+
+        self.input = ctk.CTkEntry(
+            composer, placeholder_text="Ask WIPM anything...",
+            height=44, border_width=0, fg_color=CARD, text_color=TEXT,
+            placeholder_text_color=MUTED, font=ctk.CTkFont(size=14)
+        )
+        self.input.grid(row=0, column=0, padx=(18, 8), pady=8, sticky="ew")
+        self.input.bind("<Return>", lambda _event: self.send_message())
+
+        self.send_button = neon_button(
+            composer, "Send ➤", self.send_message, filled=True,
+            width=90, height=38)
+        self.send_button.grid(row=0, column=1, padx=(0, 10), pady=8)
+
+        self.status = ctk.CTkLabel(
+            area, text=self.status_text(), text_color=MUTED,
+            font=ctk.CTkFont(size=11))
+        self.status.grid(row=3, column=0, pady=(0, 8))
+
+    # ---------------- chats ----------------
+
+    def refresh_chat_list(self):
+        for widget in self.chat_list.winfo_children():
+            widget.destroy()
+        for row, chat in enumerate(core.db.list_conversations()):
+            chat_id, title = chat[0], chat[1]
+            active = chat_id == core.active_chat
+            ctk.CTkButton(
+                self.chat_list, text=title[:28], anchor="w", height=32,
+                corner_radius=8,
+                fg_color=USER_CARD if active else "transparent",
+                hover_color=CARD,
+                text_color=NEON if active else TEXT,
+                command=lambda value=chat_id: self.open_chat(value)
+            ).grid(row=row, column=0, sticky="ew", pady=2)
+
+    def clear_messages(self):
+        for widget in self.chat.winfo_children():
+            widget.destroy()
+        self.bubble_labels = []
+        self.thinking = None
+
+    def load_chat(self):
+        """Show the active conversation and highlight it in the sidebar."""
+        self.clear_messages()
+        messages = core.db.get_messages(core.active_chat)
+        for role, content, _created_at in messages:
+            if role == "user":
+                self.add_message("YOU", content, "user")
+            else:
+                self.add_message("WIPM", content, "assistant")
+        if not messages:
+            self.add_message(
+                "WIPM",
+                "Welcome! I'm WIPM, your personal AI research assistant.\n"
+                "Ask me a question to begin.",
+                "assistant")
+        self.refresh_chat_list()
+
+    def open_chat(self, chat_id):
+        if self.busy:
+            return
+        self.editing_message = None
+        self.input.delete(0, "end")
+        core.command_open(chat_id)
+        self.load_chat()
+        self.set_status(self.status_text())
+
+    def new_chat(self):
+        if self.busy:
+            return
+        self.editing_message = None
+        self.input.delete(0, "end")
+        core.command_new()
+        self.load_chat()
+        self.set_status(self.status_text())
+
+    # ---------------- messages ----------------
+
     def status_text(self):
-        return "Ready  •  Web research always ON  •  Neural model used as fallback"
+        web = "on" if core.RESEARCH_AVAILABLE else "unavailable"
+        return f"Ready  •  Web research {web}"
+
+    def wrap_width(self):
+        scaling = ctk.ScalingTracker.get_widget_scaling(self)
+        return max(320, int(self.chat.winfo_width() / scaling) - 180)
+
+    def rewrap(self, _event=None):
+        width = self.wrap_width()
+        # Forget labels whose bubble has been destroyed.
+        self.bubble_labels = [w for w in self.bubble_labels if w.winfo_exists()]
+        for label in self.bubble_labels:
+            label.configure(wraplength=width)
+
+    def make_label(self, parent, text, **options):
+        label = ctk.CTkLabel(
+            parent, text=text, justify="left", anchor="w",
+            wraplength=self.wrap_width(), **options)
+        self.bubble_labels.append(label)
+        return label
 
     def add_message(self, sender, message, kind="assistant"):
-        row = ctk.CTkFrame(self.chat, fg_color="transparent")
-        row.grid(
-            row=self.message_rows, column=0, columnspan=2,
-            sticky="ew", padx=18, pady=(12, 2)
-        )
-        row.grid_columnconfigure(0, weight=1)
-        row.grid_columnconfigure(1, weight=1)
-
         is_user = kind == "user"
         bubble = ctk.CTkFrame(
-            row,
-            corner_radius=14,
-            fg_color=("#dcecff", "#203b5b") if is_user
-            else ("white", "#242832") if kind == "assistant"
-            else ("#eeeeee", "#30343d")
-        )
+            self.chat, corner_radius=16,
+            fg_color=USER_CARD if is_user else CARD,
+            border_width=1, border_color=NEON if is_user else EDGE)
         bubble.grid(
-            row=0, column=1 if is_user else 0,
-            sticky="e" if is_user else "w",
-            padx=(70, 0) if is_user else (0, 70)
-        )
+            sticky="e" if is_user else "w", pady=(12, 2),
+            padx=(90, 24) if is_user else (24, 60))
 
         ctk.CTkLabel(
-            bubble, text=sender,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=("#2563a6", "#8dbfff") if is_user
-            else ("#333333", "#aebbd0")
-        ).pack(anchor="w", padx=14, pady=(10, 2))
+            bubble, text=sender, text_color=NEON,
+            font=ctk.CTkFont(size=11, weight="bold")
+        ).pack(anchor="w", padx=16, pady=(10, 2))
 
-        display_text = str(message).strip()
-        research_title = None
-        research_source = None
-
-        if kind == "assistant" and display_text.startswith("ARTICLE: "):
-            parts = display_text.split("\n", 2)
-            research_title = parts[0].removeprefix("ARTICLE: ").strip()
+        body = str(message).strip()
+        if kind == "assistant" and body.startswith("ARTICLE: "):
+            parts = body.split("\n", 2)
             if len(parts) > 1 and parts[1].startswith("SOURCE: "):
-                research_source = parts[1].removeprefix("SOURCE: ").strip()
-                display_text = parts[2].strip() if len(parts) > 2 else ""
+                self.make_label(
+                    bubble, parts[0].removeprefix("ARTICLE: "),
+                    text_color=TEXT, font=ctk.CTkFont(size=16, weight="bold")
+                ).pack(anchor="w", padx=16)
+                self.make_label(
+                    bubble, "Research source · " + parts[1].removeprefix("SOURCE: "),
+                    text_color=MUTED, font=ctk.CTkFont(size=10)
+                ).pack(anchor="w", padx=16, pady=(0, 6))
+                body = parts[2].strip() if len(parts) > 2 else ""
 
-        if research_title:
-            ctk.CTkLabel(
-                bubble, text=research_title,
-                font=ctk.CTkFont(size=16, weight="bold"),
-                text_color=("#172033", "#f0f2f6"),
-                justify="left", anchor="w", wraplength=760
-            ).pack(anchor="w", padx=14, pady=(8, 1))
-            if research_source:
-                ctk.CTkLabel(
-                    bubble, text=f"Research source · {research_source}",
-                    font=ctk.CTkFont(size=10),
-                    text_color=("#55718f", "#8fa8c7")
-                ).pack(anchor="w", padx=14, pady=(0, 7))
-
-        ctk.CTkLabel(
-            bubble, text=display_text,
-            justify="left", anchor="w", wraplength=760,
-            font=ctk.CTkFont(size=14),
-            text_color=("#172033", "#f0f2f6")
-        ).pack(anchor="w", padx=14, pady=(0, 8))
+        self.make_label(
+            bubble, body, text_color=TEXT, font=ctk.CTkFont(size=14)
+        ).pack(anchor="w", padx=16, pady=(0, 6))
 
         actions = ctk.CTkFrame(bubble, fg_color="transparent")
-        actions.pack(anchor="e", padx=8, pady=(0, 7))
-        ctk.CTkButton(
-            actions, text="Copy", width=54, height=24,
-            corner_radius=7, command=lambda value=str(message): self.copy_message(value)
+        actions.pack(anchor="e", padx=10, pady=(0, 8))
+        neon_button(
+            actions, "Copy", lambda value=str(message): self.copy_message(value),
+            width=54, height=22
         ).pack(side="left", padx=3)
-
         if is_user:
-            ctk.CTkButton(
-                actions, text="Edit", width=54, height=24,
-                corner_radius=7,
-                command=lambda value=str(message): self.edit_message(value)
+            neon_button(
+                actions, "Edit", lambda value=str(message): self.edit_message(value),
+                width=54, height=22
             ).pack(side="left", padx=3)
 
-        self.message_rows += 1
         self.after(50, lambda: self.chat._parent_canvas.yview_moveto(1.0))
+        return bubble
 
     def copy_message(self, message):
         self.clipboard_clear()
@@ -196,18 +270,12 @@ class WIPMApp(ctk.CTk):
         self.input.delete(0, "end")
         self.input.insert(0, message)
         self.input.focus()
-        self.set_status("Editing message — change it, then press Send.")
+        self.set_status("Editing message: change it, then press Send.")
 
     def set_status(self, message):
         self.status.configure(text=message)
 
-    def new_chat(self):
-        result = core.command_new()
-        for widget in self.chat.winfo_children():
-            widget.destroy()
-        self.message_rows = 0
-        self.add_message("WIPM", result, "system")
-        self.set_status(self.status_text())
+    # ---------------- sending ----------------
 
     def send_message(self):
         if self.busy:
@@ -215,87 +283,61 @@ class WIPMApp(ctk.CTk):
         message = self.input.get().strip()
         if not message:
             return
-
         self.input.delete(0, "end")
-        self.add_message("YOU", message, "user")
 
+        previous_chat = core.active_chat
         command_result = core.process_command(message)
         if command_result == "EXIT":
             self.close_app()
             return
         if command_result is not None:
-            self.add_message("WIPM", command_result, "system")
+            self.editing_message = None
+            if core.active_chat != previous_chat:  # /new or /open
+                self.load_chat()
+            else:
+                self.add_message("YOU", message, "user")
+                self.add_message("WIPM", command_result, "system")
+                self.refresh_chat_list()
             self.set_status(self.status_text())
             return
 
         if self.editing_message is not None:
-            old_message = self.editing_message
+            old_message, self.editing_message = self.editing_message, None
             if not core.db.edit_last_user_message(
                 old_message, message, core.active_chat
             ):
                 self.add_message("WIPM", "Couldn't find that message to edit.", "system")
-                self.editing_message = None
                 return
-            self.editing_message = None
-            for widget in self.chat.winfo_children():
-                widget.destroy()
-            self.message_rows = 0
-            for role, content, _created_at in core.db.get_messages(core.active_chat):
-                self.add_message("YOU" if role == "user" else "WIPM", content,
-                                 "user" if role == "user" else "assistant")
         else:
             core.db.save_message("user", message, core.active_chat)
 
+        self.load_chat()
         self.busy = True
         self.input.configure(state="disabled")
         self.send_button.configure(state="disabled")
         self.set_status("WIPM is thinking…")
-        self.add_message("WIPM", "Thinking…", "system")
-        self.thinking_row = self.message_rows - 1
+        self.thinking = self.add_message("WIPM", "Thinking…", "system")
 
         threading.Thread(
             target=self.answer_in_background, args=(message,), daemon=True
         ).start()
 
     def answer_in_background(self, message):
-        import contextlib
-        import io
-
-        captured = io.StringIO()
+        # Keep technical research logs out of the window.
         try:
-            with contextlib.redirect_stdout(captured):
+            with contextlib.redirect_stdout(io.StringIO()):
                 answer = core.get_response(message)
-            self.events.put(("answer", answer, captured.getvalue()))
+            self.events.put(("answer", answer))
         except Exception as error:
-            self.events.put(("error", str(error), captured.getvalue()))
+            self.events.put(("error", str(error)))
 
     def process_events(self):
         try:
             while True:
-                event, result, logs = self.events.get_nowait()
-
-                # Keep technical research logs out of the conversation.
-                # Show a concise progress/status line instead.
-                log_lines = [line.strip() for line in logs.splitlines() if line.strip()]
-                if log_lines:
-                    latest = log_lines[-1]
-                    if "Researching question" in logs:
-                        self.set_status("Searching knowledge sources…")
-                    elif "Extracted topic" in logs:
-                        topic_line = next(
-                            (line for line in log_lines if "Extracted topic:" in line),
-                            latest
-                        )
-                        self.set_status(topic_line.replace("[WIPM]", "").strip())
-                    else:
-                        self.set_status(latest.replace("[WIPM]", "").strip())
-
-                # Remove the temporary thinking message.
-                if hasattr(self, "thinking_row"):
-                    children = self.chat.winfo_children()
-                    if self.thinking_row < len(children):
-                        children[self.thinking_row].destroy()
-                    del self.thinking_row
+                event, result = self.events.get_nowait()
+                if self.thinking is not None:
+                    self.thinking.destroy()
+                    self.thinking = None
 
                 if event == "answer":
                     self.add_message("WIPM", result, "assistant")
@@ -307,6 +349,7 @@ class WIPMApp(ctk.CTk):
                 self.input.configure(state="normal")
                 self.send_button.configure(state="normal")
                 self.set_status(self.status_text())
+                self.refresh_chat_list()
                 self.input.focus()
         except queue.Empty:
             pass

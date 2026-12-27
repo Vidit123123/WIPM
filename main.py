@@ -11,7 +11,13 @@ import sys
 from datetime import datetime
 import operator
 
+from brain import MAX_INPUT_CHARS, Brain, Intent, Status
 from database import Database
+import appbuilder
+import coder
+import documents
+import followup
+import localcoder
 
 from topic_extractor import extract_topic
 
@@ -197,7 +203,7 @@ def resolve_followup(question, previous_topic):
     )
 
 
-def research_multiple(message):
+def research_multiple(message, topic_hint=None):
 
     questions = split_questions(message)
 
@@ -205,7 +211,7 @@ def research_multiple(message):
         return None
 
     answers = []
-    previous_topic = None
+    previous_topic = topic_hint
 
     for index, original in enumerate(questions, start=1):
 
@@ -214,7 +220,7 @@ def research_multiple(message):
         if previous_topic:
             question = resolve_followup(question, previous_topic)
 
-        topic = extract_topic(question)
+        topic = topic_hint or extract_topic(question)
 
         print(f"\n[WIPM] Researching question {index}: {question}")
         print(f"[WIPM] Extracted topic: {topic}")
@@ -267,6 +273,35 @@ def get_response(message):
     if small_talk in small_talk_responses:
         return small_talk_responses[small_talk]
 
+    # brain.py rejects very long input, so send that straight to the tools.
+    if len(message) > MAX_INPUT_CHARS:
+        return answer_with_tools(message)
+
+    result = brain.think(message)
+
+    if result.status is Status.ERROR:
+        print("[WIPM]", result.answer)
+
+    return result.answer
+
+
+# ============================================================
+# TOOLS CONNECTED TO THE BRAIN
+# ============================================================
+
+def answer_with_tools(message):
+    """Try common sense, then web research, then the neural model."""
+
+    if re.match(r"^(?:please\s+)?(?:create|make|build)\b.*\b(?:app|application)\b",
+                message.strip(), re.IGNORECASE):
+        return appbuilder.USAGE
+
+    previous = next(
+        (content for role, content, *_ in reversed(db.get_messages(active_chat))
+         if role == "assistant"), "")
+    if localcoder.is_coding(message, previous):
+        return localcoder.answer(message, previous)
+
     if (
         COMMON_SENSE_AVAILABLE
         and not SMALL_TALK.match(message.strip())
@@ -274,6 +309,23 @@ def get_response(message):
         common_sense_result = common_sense_answer(message)
         if common_sense_result:
             return common_sense_result
+
+    # "Why is it important?" -> "Why is photosynthesis important?"
+    message, topic, unclear = followup.resolve(
+        message, db.get_messages(active_chat)
+    )
+    if unclear:
+        return "What does 'it' refer to? Please name the topic."
+
+    # Your own documents are checked before the web.
+    if not SMALL_TALK.match(message.strip()):
+        try:
+            document_answer = documents.search(message)
+        except Exception as error:
+            print("[WIPM] Document search failed:", error)
+            document_answer = None
+        if document_answer:
+            return document_answer
 
     use_web = (
         web_enabled
@@ -283,7 +335,10 @@ def get_response(message):
 
     if use_web:
 
-        result = research_multiple(message)
+        result = research_multiple(message, topic)
+
+        if result == "I couldn't find a sufficiently relevant article.":
+            return localcoder.ask_model(message)
 
         if result:
             return result
@@ -312,6 +367,11 @@ WIPM COMMANDS
 /remember text   Save a memory
 /memory          Show saved memories
 /forget          Clear saved memories
+/learn file      Learn a .txt or .md file
+/docs            List learned documents
+/unlearn name    Remove a learned document
+/app name: a, b  Build a desktop app that stores records
+/solve examples  Write a function, e.g. /solve 1 -> 2, 3 -> 6
 /new             Start a new conversation
 /chats           List conversations
 /history         Show the current conversation
@@ -566,6 +626,22 @@ def process_command(message):
         db.forget_memories()
         return "Saved memories have been cleared."
 
+    if command == "/app":
+        return appbuilder.build(argument)
+
+
+    if command == "/solve":
+        return coder.solve(argument)
+
+    if command == "/learn":
+        return documents.learn(argument) if argument else "Usage: /learn path/to/file.txt"
+
+    if command == "/docs":
+        return documents.listing()
+
+    if command == "/unlearn":
+        return documents.forget(argument) if argument else "Usage: /unlearn file.txt"
+
     if command == "/new":
         return command_new()
 
@@ -582,6 +658,25 @@ def process_command(message):
         return "Unknown command. Type /help for the list."
 
     return None
+
+
+# ============================================================
+# BRAIN SETUP
+# ============================================================
+
+def brain_handler(understanding):
+    """Let brain.py solve arithmetic; send everything else to the tools."""
+
+    if understanding.expression:
+        return None
+
+    return answer_with_tools(understanding.raw)
+
+
+brain = Brain()
+
+for brain_intent in Intent:
+    brain.register_handler(brain_intent, brain_handler)
 
 
 # ============================================================
