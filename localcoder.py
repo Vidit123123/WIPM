@@ -12,7 +12,15 @@ import urllib.request
 
 import coder
 
-MODEL = os.environ.get("WIPM_CODE_MODEL", "qwen2.5-coder:0.5b")
+MODEL = os.environ.get("WIPM_CODE_MODEL", "qwen2.5-coder:1.5b")
+
+
+def _model_name():
+    try:
+        from model_manager import selected_model
+        return selected_model()
+    except Exception:
+        return MODEL
 URL = os.environ.get("WIPM_OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
 TIMEOUT_SECONDS = 600
 MAX_FILE_CHARS = 4000
@@ -52,8 +60,9 @@ def is_coding(message: str, previous: str = "") -> bool:
 
 def ask_model(prompt: str) -> str:
     """Send one prompt to the local model and return its reply or a clear error."""
+    model = _model_name()
     body = json.dumps({
-        "model": MODEL, "system": SYSTEM, "prompt": prompt, "stream": False,
+        "model": model, "system": SYSTEM, "prompt": prompt, "stream": False,
         # Small limits suit a computer with little memory.
         "options": {"num_ctx": 2048, "num_predict": 600, "temperature": 0.2},
     }).encode()
@@ -63,7 +72,7 @@ def ask_model(prompt: str) -> str:
         with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
             reply = str(json.load(response).get("response", "")).strip()
     except (OSError, ValueError) as error:
-        print(f"[WIPM] Local model ({MODEL}) failed: {error}")
+        print(f"[WIPM] Local model ({model}) failed: {error}")
         if isinstance(error, TimeoutError):
             return "That took too long. Try a smaller question."
         return "I can't do that right now. Please try again in a moment."
