@@ -1140,8 +1140,8 @@ def research_question(question, topic=None):
     topic = DEFINITION_TOPIC_ALIASES.get(normalized_topic, topic)
 
     detailed_request = bool(re.search(
-        r"\\b(in detail|in depth|detailed|more detail|more details|"
-        r"elaborate|thoroughly|comprehensive)\\b",
+        r"\b(in detail|in depth|detailed|more detail|more details|"
+        r"elaborate|thoroughly|comprehensive)\b",
         normalize(question)
     ))
 
