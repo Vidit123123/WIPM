@@ -1,0 +1,6 @@
+
+customtkinter
+torch
+numpy
+requests
+beautifulsoup4

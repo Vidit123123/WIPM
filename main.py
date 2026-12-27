@@ -1,0 +1,515 @@
+# ============================================================
+# WIPM V-9.1
+# COMMAND LINE AI
+# Neural model (from scratch) + Memory + Optional web research
+# ============================================================
+
+import os
+import re
+import traceback
+
+from database import Database
+
+try:
+    from research_engine import correct_question, extract_topic, research_question
+    RESEARCH_AVAILABLE = True
+except Exception as research_error:
+    RESEARCH_AVAILABLE = False
+    RESEARCH_ERROR = str(research_error)
+
+from tokenizer import chat_prompt
+
+APP_NAME = "WIPM"
+VERSION = "9.1"
+
+SMALL_TALK = re.compile(
+    r"^(hi|hello|hey|thanks|thank you|bye|goodbye|"
+    r"good (morning|afternoon|evening|night)|how are you|"
+    r"who are you|what is your name|what can you do)\b",
+    re.IGNORECASE
+)
+
+# ============================================================
+# STATE
+# ============================================================
+
+db = Database()
+
+active_chat = db.active_conversation_id
+
+# The neural model answers by default.
+# Type /web to let Wikipedia research answer factual questions.
+web_enabled = False
+
+trainer = None
+trainer_error = None
+
+
+# ============================================================
+# NEURAL MODEL
+# ============================================================
+
+def training_callback(event, *values):
+
+    if event == "message":
+        print("[WIPM]", values[0])
+
+    elif event == "progress":
+        step, total, train_loss, val_loss = values
+
+        print(
+            f"[WIPM] step {step}/{total} | "
+            f"train loss {train_loss:.3f} | "
+            f"validation loss {val_loss:.3f}"
+        )
+
+    elif event == "finished":
+        print(f"[WIPM] Training finished at step {values[0]}.")
+
+
+def get_trainer():
+    global trainer, trainer_error
+
+    if trainer is not None:
+        return trainer
+
+    if trainer_error:
+        return None
+
+    try:
+        from trainer import Trainer
+
+        trainer = Trainer(callback=training_callback)
+        return trainer
+
+    except Exception as error:
+        trainer_error = str(error)
+        print("[WIPM] Neural model unavailable:", error)
+        return None
+
+
+def generate_offline_response(question):
+
+    model_trainer = get_trainer()
+
+    if model_trainer is None:
+        return (
+            "The neural model is unavailable: "
+            + str(trainer_error)
+        )
+
+    try:
+        prompt = chat_prompt(question.strip()[-200:])
+
+        response = model_trainer.generate(
+            prompt,
+            max_new_tokens=120
+        )
+
+        return str(response).strip() or (
+            "I don't have an answer for that yet."
+        )
+
+    except Exception as error:
+        return "Neural model problem: " + str(error)
+
+
+# ============================================================
+# WEB RESEARCH (optional)
+# ============================================================
+
+def split_questions(message):
+
+    parts = re.split(r"(?<=[?!])\s*", message.strip())
+
+    return [part.strip() for part in parts if part.strip()]
+
+
+def resolve_followup(question, previous_topic):
+
+    if not previous_topic:
+        return question
+
+    lower = question.lower().strip()
+
+    if not re.search(r"\b(it|this|that|they|these|those)\b", lower):
+        return question
+
+    if re.search(r"\bin plants\b", lower):
+        return f"What is {previous_topic} in plants?"
+
+    if re.search(r"\bin animals\b", lower):
+        return f"What is {previous_topic} in animals?"
+
+    if re.search(r"\bin humans\b", lower):
+        return f"What is {previous_topic} in humans?"
+
+    return re.sub(
+        r"\b(it|this|that)\b",
+        previous_topic,
+        question,
+        count=1,
+        flags=re.IGNORECASE
+    )
+
+
+def research_multiple(message):
+
+    questions = split_questions(message)
+
+    if not questions:
+        return None
+
+    answers = []
+    previous_topic = None
+
+    for index, original in enumerate(questions, start=1):
+
+        question = correct_question(original)
+
+        if previous_topic:
+            question = resolve_followup(question, previous_topic)
+
+        topic = extract_topic(question)
+
+        print(f"\n[WIPM] Researching question {index}: {question}")
+
+        result = research_question(question)
+
+        if result:
+            answers.append(
+                f"ARTICLE: {result['title']}\n"
+                f"{result['answer']}\n"
+                f"SOURCE: {result['url']}"
+            )
+        else:
+            answers.append(
+                "I couldn't find a sufficiently relevant article."
+            )
+
+        if topic:
+            previous_topic = topic
+
+    return "\n\n".join(answers)
+
+
+# ============================================================
+# RESPONSE ENGINE
+# ============================================================
+
+def get_response(message):
+
+    use_web = (
+        web_enabled
+        and RESEARCH_AVAILABLE
+        and not SMALL_TALK.match(message.strip())
+    )
+
+    if use_web:
+
+        result = research_multiple(message)
+
+        if result:
+            return result
+
+        print("[WIPM] Research found nothing. Using the neural model.")
+
+    return generate_offline_response(message)
+
+
+# ============================================================
+# COMMANDS
+# ============================================================
+
+HELP_TEXT = """
+WIPM COMMANDS
+------------------------------------------------
+/help            Show this list
+/prepare         Build training data from data/raw/
+/train [steps]   Train or resume the model (Ctrl+C saves)
+/status          Show data and model status
+/temp [0-1.5]    Show or set answer randomness
+/web             Toggle Wikipedia research ON/OFF
+/remember text   Save a memory
+/memory          Show saved memories
+/forget          Clear saved memories
+/new             Start a new conversation
+/chats           List conversations
+/history         Show the current conversation
+/exit            Exit WIPM
+------------------------------------------------
+"""
+
+
+def command_prepare():
+
+    try:
+        import prepare_data
+
+        prepare_data.prepare()
+
+        if trainer is not None:
+            trainer.reset()
+
+        return "Data prepared. Now type /train."
+
+    except Exception as error:
+        return "Prepare failed: " + str(error)
+
+
+def command_train(argument):
+
+    model_trainer = get_trainer()
+
+    if model_trainer is None:
+        return "Cannot train: " + str(trainer_error)
+
+    steps = None
+
+    if argument:
+
+        try:
+            steps = int(argument)
+        except ValueError:
+            return "Usage: /train [number of steps]"
+
+        if steps <= 0:
+            return "Steps must be a positive number."
+
+    try:
+        model_trainer.train(steps)
+        return "Training run complete. Try chatting now."
+
+    except Exception as error:
+        return "Training failed: " + str(error)
+
+
+def command_status():
+
+    try:
+        from trainer import CHECKPOINT_FILE, TRAIN_BIN, VAL_BIN
+
+        lines = [
+            "Training data: "
+            + ("ready" if os.path.exists(TRAIN_BIN)
+               and os.path.exists(VAL_BIN)
+               else "missing (type /prepare)"),
+            "Trained model: "
+            + ("found" if os.path.exists(CHECKPOINT_FILE)
+               else "not trained yet (type /train)"),
+            "Web research: "
+            + ("ON" if web_enabled else "OFF")
+            + ("" if RESEARCH_AVAILABLE
+               else " (research_engine.py not available)"),
+        ]
+
+        model_trainer = get_trainer()
+
+        if model_trainer is not None:
+            lines.append(
+                f"Answer randomness: {model_trainer.temperature}"
+            )
+
+        return "\n".join(lines)
+
+    except Exception as error:
+        return "Status unavailable: " + str(error)
+
+
+def command_temp(argument):
+
+    model_trainer = get_trainer()
+
+    if model_trainer is None:
+        return "The neural model is unavailable."
+
+    if not argument:
+        return f"Answer randomness is {model_trainer.temperature}."
+
+    try:
+        value = float(argument)
+    except ValueError:
+        return "Usage: /temp 0.4"
+
+    if not 0.0 <= value <= 1.5:
+        return "Choose a value between 0 and 1.5."
+
+    model_trainer.temperature = value
+
+    return f"Answer randomness set to {value}."
+
+
+def command_memory():
+
+    memories = db.get_memories()
+
+    if not memories:
+        return "I don't have any saved memories yet."
+
+    return "My saved memories:\n" + "\n".join(
+        f"{i}. {m}" for i, m in enumerate(memories, start=1)
+    )
+
+
+def command_new():
+
+    global active_chat
+
+    active_chat = db.create_conversation("New chat")
+    db.set_active_conversation(active_chat)
+
+    return "Started a new conversation."
+
+
+def command_chats():
+
+    conversations = db.list_conversations()
+
+    if not conversations:
+        return "No conversations found."
+
+    return "Your conversations:\n" + "\n".join(
+        f"{c[0]}: {c[1]}" for c in conversations
+    )
+
+
+def command_history():
+
+    messages = db.get_messages(active_chat)
+
+    if not messages:
+        return "This conversation is empty."
+
+    return "Current conversation:\n" + "\n".join(
+        f"\n{role.upper()}: {content}"
+        for role, content, _ in messages
+    )
+
+
+def process_command(message):
+
+    global web_enabled
+
+    text = message.strip()
+    lower = text.lower()
+
+    command, _, argument = text.partition(" ")
+    command = command.lower()
+    argument = argument.strip()
+
+    if lower in ("/exit", "/quit", "exit", "quit"):
+        return "EXIT"
+
+    if command == "/help":
+        return HELP_TEXT
+
+    if command == "/web":
+
+        if not RESEARCH_AVAILABLE:
+            return (
+                "Web research is unavailable: "
+                + RESEARCH_ERROR
+            )
+
+        web_enabled = not web_enabled
+
+        return "Web research is now " + (
+            "ON." if web_enabled else "OFF."
+        )
+
+    if command == "/prepare":
+        return command_prepare()
+
+    if command == "/train":
+        return command_train(argument)
+
+    if command == "/status":
+        return command_status()
+
+    if command == "/temp":
+        return command_temp(argument)
+
+    if command == "/remember":
+
+        if not argument:
+            return "Usage: /remember your information"
+
+        db.remember(argument)
+
+        return "Memory saved."
+
+    if command == "/memory":
+        return command_memory()
+
+    if command == "/forget":
+        db.forget_memories()
+        return "Saved memories have been cleared."
+
+    if command == "/new":
+        return command_new()
+
+    if command == "/chats":
+        return command_chats()
+
+    if command == "/history":
+        return command_history()
+
+    if text.startswith("/"):
+        return "Unknown command. Type /help for the list."
+
+    return None
+
+
+# ============================================================
+# MAIN LOOP
+# ============================================================
+
+def main():
+
+    print("=" * 60)
+    print(f"{APP_NAME} V-{VERSION}  |  COMMAND LINE AI")
+    print("=" * 60)
+
+    print("Neural model: loads when you chat or train")
+    print("Web research:", "ON" if web_enabled else "OFF")
+    print("\nType /help for commands, /exit to quit.\n")
+
+    while True:
+
+        try:
+            message = input("YOU: ").strip()
+
+            if not message:
+                continue
+
+            command_result = process_command(message)
+
+            if command_result == "EXIT":
+                print("\n[WIPM] Goodbye!")
+                break
+
+            if command_result is not None:
+                print("\nWIPM:", command_result, "\n")
+                continue
+
+            db.save_message("user", message, active_chat)
+
+            response = get_response(message)
+
+            print("\nWIPM:", response, "\n")
+
+            db.save_message("assistant", response, active_chat)
+
+        except (KeyboardInterrupt, EOFError):
+            print("\n\n[WIPM] Goodbye!")
+            break
+
+        except Exception as error:
+            print("\n[WIPM ERROR]", error)
+            traceback.print_exc()
+
+    db.close()
+
+
+if __name__ == "__main__":
+    main()
