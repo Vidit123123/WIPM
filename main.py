@@ -588,4 +588,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        from gui import launch
+        launch()
+    except ImportError as error:
+        print("CustomTkinter GUI unavailable:", error)
+        print("Starting command-line mode instead.")
+        main()
