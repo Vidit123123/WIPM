@@ -423,6 +423,159 @@ def search_wikipedia(question):
         return None
 
 
+
+# ============================================================
+# FIVE-SOURCE KNOWLEDGE SEARCH
+# ============================================================
+
+WIKIBOOKS_API = "https://en.wikibooks.org/w/api.php"
+WIKISOURCE_API = "https://en.wikisource.org/w/api.php"
+DBPEDIA_LOOKUP_API = "https://lookup.dbpedia.org/api/search"
+
+
+def relevance_score(topic, title, body=""):
+    """Rank a result using topic-word overlap and exact title matches."""
+    query = set(normalize(topic).split())
+    title_words = set(normalize(title).split())
+    body_words = set(normalize(body).split())
+    if not query:
+        return 0
+    title_match = len(query & title_words) / len(query)
+    body_match = len(query & body_words) / len(query)
+    score = title_match * 75 + body_match * 25
+    if normalize(title) == normalize(topic):
+        score += 50
+    return round(score, 2)
+
+
+def search_mediawiki_site(api_url, site_name, topic, base_url):
+    """Search a Wikimedia sister project and retrieve its lead text."""
+    try:
+        response = SESSION.get(
+            api_url,
+            params={"action": "query", "list": "search",
+                    "srsearch": topic, "srlimit": 5, "format": "json"},
+            timeout=15
+        )
+        response.raise_for_status()
+        pages = response.json().get("query", {}).get("search", [])
+        best = None
+        for page in pages:
+            title = page.get("title", "")
+            if not title:
+                continue
+            article_response = SESSION.get(
+                api_url,
+                params={"action": "query", "prop": "extracts",
+                        "explaintext": 1, "exintro": 1, "exchars": 3500,
+                        "redirects": 1, "titles": title, "format": "json"},
+                timeout=15
+            )
+            article_response.raise_for_status()
+            page_data = article_response.json().get("query", {}).get("pages", {})
+            body = next(
+                (item.get("extract", "") for item in page_data.values()), ""
+            )
+            body = html.unescape(re.sub(r"\\s+", " ", body)).strip()
+            if len(body) < 40:
+                continue
+            score = relevance_score(topic, title, body)
+            candidate = {
+                "title": title, "body": body, "source": site_name,
+                "url": base_url + quote(title.replace(" ", "_")),
+                "topic": topic, "relevance": score
+            }
+            if best is None or score > best["relevance"]:
+                best = candidate
+        return best
+    except (requests.RequestException, ValueError, KeyError):
+        return None
+
+
+def search_dbpedia(topic):
+    """Retrieve a description from DBpedia's lookup service."""
+    try:
+        response = SESSION.get(
+            DBPEDIA_LOOKUP_API,
+            params={"query": topic, "format": "JSON", "maxResults": 5},
+            headers={**HEADERS, "Accept": "application/json"},
+            timeout=15
+        )
+        response.raise_for_status()
+        docs = response.json().get("docs", [])
+        best = None
+        for item in docs:
+            title = item.get("label", [""])[0]
+            description = item.get("comment", [""])[0]
+            resource = item.get("resource", [""])[0]
+            if not title or not description:
+                continue
+            score = relevance_score(topic, title, description)
+            candidate = {
+                "title": title, "body": html.unescape(description),
+                "source": "DBpedia",
+                "url": resource or "https://www.dbpedia.org/",
+                "topic": topic, "relevance": score
+            }
+            if best is None or score > best["relevance"]:
+                best = candidate
+        return best
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
+
+
+def search_wikidata_source(topic):
+    """Use Wikidata's structured entity description as a result."""
+    entity = search_wikidata(topic)
+    if not entity or not entity.get("description"):
+        return None
+    description = entity["description"].strip()
+    return {
+        "title": entity["label"], "body": description,
+        "source": "Wikidata",
+        "url": "https://www.wikidata.org/wiki/" + entity["id"],
+        "topic": topic,
+        "relevance": relevance_score(topic, entity["label"], description),
+        "wikidata_id": entity["id"],
+        "entity_description": description,
+        "entity_label": entity["label"]
+    }
+
+
+def select_best_source(question):
+    """Search all five websites and choose the most relevant result."""
+    topic = extract_topic(question) or question.strip()
+    searches = (
+        lambda: search_wikipedia(question),
+        lambda: search_wikidata_source(topic),
+        lambda: search_dbpedia(topic),
+        lambda: search_mediawiki_site(
+            WIKIBOOKS_API, "Wikibooks", topic,
+            "https://en.wikibooks.org/wiki/"
+        ),
+        lambda: search_mediawiki_site(
+            WIKISOURCE_API, "Wikisource", topic,
+            "https://en.wikisource.org/wiki/"
+        ),
+    )
+    candidates = []
+    for search in searches:
+        result = search()
+        if result:
+            candidates.append(result)
+    if not candidates:
+        return None
+    candidates.sort(
+        key=lambda item: (
+            item.get("relevance", 0),
+            min(len(item.get("body", "")), 1500)
+        ),
+        reverse=True
+    )
+    best = candidates[0]
+    return best if best.get("relevance", 0) >= 15 else None
+
+
 # ============================================================
 # ANSWER GENERATION
 # ============================================================
@@ -540,7 +693,7 @@ def research_question(question):
         result["intent"] = "location"
         return result
 
-    result = search_wikipedia(question)
+    result = select_best_source(question)
 
     if not result:
         return None
