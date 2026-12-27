@@ -7,6 +7,7 @@
 import os
 import re
 import traceback
+import sys
 
 from database import Database
 
@@ -20,7 +21,37 @@ except Exception as research_error:
 from tokenizer import chat_context_prompt
 
 APP_NAME = "WIPM"
-VERSION = "9.1"
+VERSION = "9.2"
+
+# ANSI colours are used only in interactive terminals; NO_COLOR is respected.
+class Colors:
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    CYAN = "\033[96m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    RED = "\033[91m"
+    BLUE = "\033[94m"
+    MAGENTA = "\033[95m"
+    DIM = "\033[2m"
+
+
+COLOR_ENABLED = (
+    sys.stdout.isatty()
+    and "NO_COLOR" not in os.environ
+    and os.environ.get("TERM", "") != "dumb"
+)
+
+
+def paint(text, color):
+    if not COLOR_ENABLED:
+        return str(text)
+    return f"{color}{text}{Colors.RESET}"
+
+
+def print_response(message):
+    print(f"\n{paint('WIPM:', Colors.BOLD + Colors.CYAN)} {message}\n")
+
 
 SMALL_TALK = re.compile(
     r"^(hi|hello|hey|thanks|thank you|bye|goodbye|"
@@ -52,19 +83,20 @@ trainer_error = None
 def training_callback(event, *values):
 
     if event == "message":
-        print("[WIPM]", values[0])
+        print(paint("[WIPM] ", Colors.CYAN) + str(values[0]))
 
     elif event == "progress":
         step, total, train_loss, val_loss = values
 
         print(
-            f"[WIPM] step {step}/{total} | "
-            f"train loss {train_loss:.3f} | "
-            f"validation loss {val_loss:.3f}"
+            paint("[WIPM] ", Colors.CYAN)
+            + paint(f"step {step}/{total}", Colors.BOLD)
+            + f" | train loss {train_loss:.3f}"
+            + f" | validation loss {val_loss:.3f}"
         )
 
     elif event == "finished":
-        print(f"[WIPM] Training finished at step {values[0]}.")
+        print(paint(f"[WIPM] Training finished at step {values[0]}.", Colors.GREEN))
 
 
 def get_trainer():
@@ -488,18 +520,21 @@ def process_command(message):
 
 def main():
 
-    print("=" * 60)
-    print(f"{APP_NAME} V-{VERSION}  |  COMMAND LINE AI")
-    print("=" * 60)
+    banner = f"{APP_NAME} V-{VERSION}  |  COMMAND LINE AI"
+    print(paint("=" * 60, Colors.MAGENTA))
+    print(paint(banner.center(60), Colors.BOLD + Colors.CYAN))
+    print(paint("=" * 60, Colors.MAGENTA))
 
-    print("Neural model: loads when you chat or train")
-    print("Web research:", "ON" if web_enabled else "OFF")
-    print("\nType /help for commands, /exit to quit.\n")
+    print(paint("Neural model:", Colors.BLUE), "loads when you chat or train")
+    web_state = "ON" if web_enabled else "OFF"
+    state_color = Colors.GREEN if web_enabled else Colors.YELLOW
+    print(paint("Web research:", Colors.BLUE), paint(web_state, state_color))
+    print(paint("\nType /help for commands, /exit to quit.\n", Colors.DIM))
 
     while True:
 
         try:
-            message = input("YOU: ").strip()
+            message = input(paint("YOU: ", Colors.BOLD + Colors.GREEN)).strip()
 
             if not message:
                 continue
@@ -507,27 +542,27 @@ def main():
             command_result = process_command(message)
 
             if command_result == "EXIT":
-                print("\n[WIPM] Goodbye!")
+                print(paint("\n[WIPM] Goodbye!", Colors.GREEN))
                 break
 
             if command_result is not None:
-                print("\nWIPM:", command_result, "\n")
+                print_response(command_result)
                 continue
 
             db.save_message("user", message, active_chat)
 
             response = get_response(message)
 
-            print("\nWIPM:", response, "\n")
+            print_response(response)
 
             db.save_message("assistant", response, active_chat)
 
         except (KeyboardInterrupt, EOFError):
-            print("\n\n[WIPM] Goodbye!")
+            print(paint("\n\n[WIPM] Goodbye!", Colors.GREEN))
             break
 
         except Exception as error:
-            print("\n[WIPM ERROR]", error)
+            print(paint("\n[WIPM ERROR] ", Colors.RED) + str(error))
             traceback.print_exc()
 
     db.close()
