@@ -118,7 +118,10 @@ def _make_topic(question_body):
             "study": "studying", "reproduce": "reproduction",
             "digest": "digestion",
         }
-        body = f"{gerunds.get(verb, verb)} {obj}"
+        if verb == "need":
+            body = f"human need for {obj}"
+        else:
+            body = f"{gerunds.get(verb, verb)} {obj}"
 
     # Drop only leading grammatical filler, never meaningful action verbs.
     body = re.sub(r"^(?:we|people|humans|human beings)\s+", "", body,
