@@ -103,7 +103,7 @@ def _make_topic(question_body):
     # Keep action + object together: "Why do we eat food?" -> "eating food".
     action_match = re.match(
         r"^(?:we|people|humans|human beings)\s+"
-        r"(eat|drink| breathe|sleep|exercise|use|need|make|"
+        r"(eat|drink|breathe|sleep|exercise|use|need|make|"
         r"learn|study|reproduce|digest)\s+(.+)$",
         body,
         flags=re.IGNORECASE,
