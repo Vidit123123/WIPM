@@ -220,17 +220,28 @@ def get_entity_details(entity_id):
 
 
 def search_wikidata(topic):
-    """Find the best matching Wikidata entity and its English Wikipedia page."""
+    """Resolve explicit hints first, then rank Wikidata search candidates."""
     try:
-        raw_results = get_wikidata_results(topic)
-        if not raw_results:
-            return None
+        normalized_topic = normalize(topic)
+        preferred_id = QUERY_ENTITY_HINTS.get(
+            normalized_topic,
+            PREFERRED_ENTITIES.get(normalized_topic)
+        )
 
+        # Fetch explicit choices directly; they may not appear in search's top results.
+        if preferred_id:
+            preferred = get_entity_details(preferred_id)
+            if preferred.get("label"):
+                return preferred
+
+        raw_results = get_wikidata_results(topic)
         entities = []
+
         for item in raw_results:
             entity_id = item.get("id")
             if not entity_id:
                 continue
+
             details = get_entity_details(entity_id)
             if details.get("label"):
                 entities.append(details)
@@ -238,32 +249,14 @@ def search_wikidata(topic):
         if not entities:
             return None
 
-        normalized_topic = normalize(topic)
-        preferred_id = QUERY_ENTITY_HINTS.get(
-            normalized_topic,
-            PREFERRED_ENTITIES.get(normalized_topic)
-        )
-
         ranked = sorted(
             entities,
             key=lambda entity: score_entity(entity, topic),
             reverse=True
         )
 
-        # A plain ambiguous query can use a documented default.
-        if preferred_id:
-            preferred = next(
-                (entity for entity in entities if entity["id"] == preferred_id),
-                None
-            )
-            if preferred:
-                return preferred
-
         best = ranked[0]
-        best_score = score_entity(best, topic)
-
-        # Reject weak matches instead of returning unrelated information.
-        if best_score < 35:
+        if score_entity(best, topic) < 35:
             return None
 
         return best
@@ -325,16 +318,38 @@ def search_wikipedia(question):
         entity = search_wikidata(topic)
         title = entity.get("wikipedia_title") if entity else None
 
-        # Wikidata may identify an entity without an English Wikipedia page.
+        # If Wikidata has no matching English article, use Wikipedia's own
+        # search results. Prefer an exact title before considering alternatives.
         if not title:
             pages = get_wikipedia_results(topic)
+            if not pages:
+                return None
+
+            normalized_topic = normalize(topic)
             exact = [
                 page for page in pages
-                if normalize(page.get("title", "")) == normalize(topic)
+                if normalize(page.get("title", "")) == normalized_topic
             ]
-            if not exact:
-                return None
-            title = exact[0].get("title", "")
+
+            if exact:
+                title = exact[0].get("title", "")
+            else:
+                # Keep fallback conservative: require all meaningful query
+                # words to occur in the candidate title.
+                query_words = set(normalized_topic.split())
+                candidates = [
+                    page for page in pages
+                    if query_words
+                    and query_words.issubset(
+                        set(normalize(page.get("title", "")).split())
+                    )
+                ]
+                if not candidates:
+                    return None
+                title = candidates[0].get("title", "")
+
+        if not title:
+            return None
 
         body = html.unescape(get_article(title))
         body = re.sub(r"\s+", " ", body).strip()
