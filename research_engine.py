@@ -688,27 +688,70 @@ def shorten_answer(text, max_sentences=5, max_chars=1100):
     return " ".join(selected)
 
 
+def search_related_wikipedia(topic, angle):
+    """Find a separate Wikipedia article related to the main subject."""
+    query = f"{topic} {angle}"
+    try:
+        pages = get_wikipedia_results(query)
+        best = None
+        topic_words = set(normalize(topic).split())
+
+        for page in pages:
+            title = page.get("title", "").strip()
+            title_key = normalize(title)
+            if not title:
+                continue
+
+            # The related article must clearly connect to the main topic.
+            if not topic_words.intersection(set(title_key.split())):
+                continue
+
+            body = re.sub(r"\\s+", " ", get_article(title)).strip()
+            body = html.unescape(body)
+            if len(body.split()) < 40:
+                continue
+
+            candidate = {
+                "title": title,
+                "body": body,
+                "source": "Wikipedia",
+                "url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_")),
+                "topic": query,
+            }
+            score = relevance_score(topic, title, body)
+            if best is None or score > best["relevance"]:
+                candidate["relevance"] = score
+                best = candidate
+
+        return best
+    except (requests.RequestException, ValueError, KeyError):
+        return None
+
+
 def expand_research(topic, primary_result, minimum_words=3000):
-    """Collect related topic sources when the primary article is too short."""
+    """Collect distinct related articles when the primary source is too short."""
     primary_body = primary_result.get("body", "")
-    if len(primary_body.split()) >= minimum_words:
+    combined_parts = [primary_body]
+    word_count = len(primary_body.split())
+
+    if word_count >= minimum_words:
+        primary_result["research_expanded"] = False
+        primary_result["research_word_count"] = word_count
         return primary_result
 
     angles = (
-        "process and working",
-        "types and characteristics",
-        "importance and effects",
-        "uses and applications",
+        "process",
+        "stages",
+        "types",
+        "importance",
+        "applications",
+        "examples",
     )
-    combined_parts = [primary_body]
     related_sources = []
     seen_titles = {normalize(primary_result.get("title", ""))}
 
     for angle in angles:
-        related_topic = f"{topic} {angle}"
-        candidate = select_best_source(
-            f"What is {related_topic}?", related_topic
-        )
+        candidate = search_related_wikipedia(topic, angle)
         if not candidate:
             continue
 
@@ -717,35 +760,32 @@ def expand_research(topic, primary_result, minimum_words=3000):
             continue
 
         body = candidate.get("body", "").strip()
-        if len(body.split()) < 40:
+        body_words = len(body.split())
+        if body_words < 40:
             continue
 
         seen_titles.add(title_key)
         combined_parts.append(body)
+        word_count += body_words
         related_sources.append({
             "title": candidate.get("title", ""),
             "source": candidate.get("source", ""),
             "url": candidate.get("url", ""),
-            "topic": related_topic,
+            "topic": f"{topic} {angle}",
         })
 
-        # Stop once the gathered source material is sufficiently substantial.
-        if sum(len(part.split()) for part in combined_parts) >= minimum_words:
+        if word_count >= minimum_words:
             break
 
+    primary_result["body"] = "\\n\\n".join(combined_parts)
+    primary_result["research_expanded"] = bool(related_sources)
+    primary_result["research_word_count"] = word_count
     if related_sources:
-        primary_result["body"] = "\n\n".join(combined_parts)
         primary_result["expanded_topics"] = [
             item["topic"] for item in related_sources
         ]
         primary_result["related_sources"] = related_sources
-        primary_result["research_expanded"] = True
-    else:
-        primary_result["research_expanded"] = False
 
-    primary_result["research_word_count"] = len(
-        primary_result.get("body", "").split()
-    )
     return primary_result
 
 
