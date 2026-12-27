@@ -255,6 +255,45 @@ class Database:
 
             self.connection.commit()
 
+    def edit_last_user_message(self, old_content, new_content, conversation_id=None):
+        """Edit the latest matching user message and remove its later replies."""
+        with self.lock:
+            if conversation_id is None:
+                conversation_id = self.active_conversation_id
+
+            row = self.connection.execute("""
+                SELECT id
+                FROM messages
+                WHERE conversation_id = ? AND role = 'user' AND content = ?
+                ORDER BY id DESC
+                LIMIT 1
+            """, (conversation_id, old_content)).fetchone()
+
+            if not row:
+                return False
+
+            message_id = row[0]
+            self.connection.execute("""
+                DELETE FROM messages
+                WHERE conversation_id = ? AND id > ?
+            """, (conversation_id, message_id))
+            self.connection.execute("""
+                UPDATE messages
+                SET content = ?
+                WHERE id = ?
+            """, (str(new_content), message_id))
+
+            title = str(new_content).strip().replace("\\n", " ")
+            if len(title) > 38:
+                title = title[:35] + "..."
+            self.connection.execute("""
+                UPDATE conversations
+                SET title = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, (title or "New chat", conversation_id))
+            self.connection.commit()
+            return True
+
     def get_messages(self, conversation_id):
 
         with self.lock:
