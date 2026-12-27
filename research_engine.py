@@ -92,27 +92,27 @@ def extract_topic(question):
     """Remove question wording while preserving the actual subject."""
     topic = question.lower().strip()
     patterns = [
-        r"\\bwhat happens? if\\b", r"\\bwhat will happen if\\b",
-        r"\\bwhy do we\\b", r"\\bwhy does\\b", r"\\bwhy do\\b",
-        r"\\bwhat is\\b", r"\\bwhat are\\b",
-        r"\\bwho is\\b", r"\\bwho was\\b", r"\\bwho were\\b",
-        r"\\bwho wrote\\b", r"\\bwho invented\\b",
-        r"\\bwho discovered\\b", r"\\bwhen was\\b",
-        r"\\bwhen did\\b", r"\\bwhere is\\b", r"\\bwhere was\\b",
-        r"\\bhow does\\b", r"\\bhow do\\b", r"\\bhow did\\b",
-        r"\\bexplain\\b", r"\\bdescribe\\b", r"\\bdefine\\b",
-        r"\\btell me about\\b", r"\\bgive me information about\\b",
-        r"\\binform me about\\b",
+        r"\bwhat happens? if\b", r"\bwhat will happen if\b",
+        r"\bwhy do we\b", r"\bwhy does\b", r"\bwhy do\b",
+        r"\bwhat is\b", r"\bwhat are\b",
+        r"\bwho is\b", r"\bwho was\b", r"\bwho were\b",
+        r"\bwho wrote\b", r"\bwho invented\b",
+        r"\bwho discovered\b", r"\bwhen was\b",
+        r"\bwhen did\b", r"\bwhere is\b", r"\bwhere was\b",
+        r"\bhow does\b", r"\bhow do\b", r"\bhow did\b",
+        r"\bexplain\b", r"\bdescribe\b", r"\bdefine\b",
+        r"\btell me about\b", r"\bgive me information about\b",
+        r"\binform me about\b",
     ]
     for pattern in patterns:
         topic = re.sub(pattern, " ", topic)
     topic = re.sub(
-        r"\\b(to an? \\d+(?:st|nd|rd|th)? grader|for class \\d+|"
+        r"\b(to an? \\d+(?:st|nd|rd|th)? grader|for class \\d+|"
         r"for grade \\d+|in simple words|in simple language|"
-        r"briefly|in short|in detail|for beginners)\\b", " ", topic
+        r"briefly|in short|in detail|for beginners)\b", " ", topic
     )
     topic = re.sub(r"[?!.,]", " ", topic)
-    topic = re.sub(r"\\s+", " ", topic).strip()
+    topic = re.sub(r"\s+", " ", topic).strip()
     return topic
 
 
