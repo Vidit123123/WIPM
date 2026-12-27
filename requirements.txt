@@ -4,3 +4,4 @@ torch
 numpy
 requests
 beautifulsoup4
+tokenizers

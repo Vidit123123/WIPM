@@ -71,3 +71,34 @@ class BPETokenizer:
     @property
     def vocab_size(self):
         return self.tk.get_vocab_size()
+
+
+def chat_context_prompt(messages, memories=None, max_history_chars=6000):
+    """Build a role-marked prompt with recent conversation and saved memories."""
+    parts = []
+    memories = memories or []
+    memory_lines = [f"- {str(item).strip()}" for item in memories if str(item).strip()]
+    if memory_lines:
+        parts.append("Relevant saved memories (use when helpful):\n")
+        parts.append("\n".join(memory_lines))
+        parts.append("\n\n")
+
+    history = []
+    for role, content in messages or []:
+        if role not in ("user", "assistant"):
+            continue
+        content = str(content).strip()
+        if content:
+            marker = "<|user|>" if role == "user" else "<|assistant|>"
+            history.append(marker + content + "<|end|>")
+
+    joined = "".join(history)
+    if len(joined) > max_history_chars:
+        joined = joined[-max_history_chars:]
+        starts = [i for i in (joined.find("<|user|>"), joined.find("<|assistant|>")) if i >= 0]
+        if starts:
+            joined = joined[min(starts):]
+
+    parts.append(joined)
+    parts.append("<|assistant|>")
+    return "".join(parts)

@@ -17,7 +17,7 @@ except Exception as research_error:
     RESEARCH_AVAILABLE = False
     RESEARCH_ERROR = str(research_error)
 
-from tokenizer import chat_prompt
+from tokenizer import chat_context_prompt
 
 APP_NAME = "WIPM"
 VERSION = "9.1"
@@ -99,7 +99,9 @@ def generate_offline_response(question):
         )
 
     try:
-        prompt = chat_prompt(question.strip()[-200:])
+        history = db.recent_messages(limit=10, conversation_id=active_chat)
+        memories = db.get_memories(limit=20)
+        prompt = chat_context_prompt(history, memories)
 
         response = model_trainer.generate(
             prompt,
@@ -145,7 +147,7 @@ def resolve_followup(question, previous_topic):
         return f"What is {previous_topic} in humans?"
 
     return re.sub(
-        r"\b(it|this|that)\b",
+        r"\b(it|this|that|they|these|those)\b",
         previous_topic,
         question,
         count=1,
@@ -248,10 +250,14 @@ def command_prepare():
 
         prepare_data.prepare()
 
+        from trainer import CHECKPOINT_FILE
+        if os.path.exists(CHECKPOINT_FILE):
+            os.remove(CHECKPOINT_FILE)
+
         if trainer is not None:
             trainer.reset()
 
-        return "Data prepared. Now type /train."
+        return "Data prepared. Old checkpoint invalidated. Type /train."
 
     except Exception as error:
         return "Prepare failed: " + str(error)
@@ -373,6 +379,19 @@ def command_chats():
     )
 
 
+def command_open(argument):
+    global active_chat
+    try:
+        conversation_id = int(argument)
+    except (TypeError, ValueError):
+        return "Usage: /open <conversation_id>"
+    if not db.set_active_conversation(conversation_id):
+        return f"Conversation {conversation_id} was not found."
+    active_chat = conversation_id
+    title = db.get_conversation_title(active_chat) or "Untitled"
+    return f"Switched to conversation {active_chat}: {title}"
+
+
 def command_history():
 
     messages = db.get_messages(active_chat)
@@ -450,6 +469,9 @@ def process_command(message):
 
     if command == "/chats":
         return command_chats()
+
+    if command == "/open":
+        return command_open(argument)
 
     if command == "/history":
         return command_history()

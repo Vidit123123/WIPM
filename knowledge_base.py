@@ -15,7 +15,7 @@ KNOWLEDGE_FILE = os.path.join(
     "knowledge_v87.db"
 )
 
-NATIVE_DLL = os.path.join(
+NATIVE_LIBRARY = os.path.join(
     BASE_DIR,
     "native",
     "wipm_native.dll"
@@ -39,13 +39,13 @@ class NativeEngine:
 
         try:
 
-            if not os.path.exists(NATIVE_DLL):
+            if not os.path.exists(NATIVE_LIBRARY):
                 raise FileNotFoundError(
-                    "Native DLL not found: " + NATIVE_DLL
+                    "Native DLL not found: " + NATIVE_LIBRARY
                 )
 
             # Allow Windows to find libwinpthread-1.dll.
-            if os.path.isdir(MINGW_RUNTIME):
+            if os.name == "nt" and os.path.isdir(MINGW_RUNTIME):
 
                 self._dll_directory = os.add_dll_directory(
                     MINGW_RUNTIME
@@ -53,7 +53,7 @@ class NativeEngine:
 
             # Load our compiled C++ library.
             self.lib = ctypes.CDLL(
-                os.path.abspath(NATIVE_DLL)
+                os.path.abspath(NATIVE_LIBRARY)
             )
 
             # Configure C++ scoring function.
