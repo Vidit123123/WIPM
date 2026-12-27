@@ -688,9 +688,9 @@ def shorten_answer(text, max_sentences=5, max_chars=1100):
     return " ".join(selected)
 
 
-def research_question(question):
+def research_question(question, topic=None):
     question = correct_question(question)
-    topic = extract_topic(question)
+    topic = str(topic or extract_topic(question)).strip()
     intent = detect_intent(question)
 
     # Handle common capital-of-country questions directly rather than
