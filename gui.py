@@ -17,6 +17,7 @@ class WIPMApp(ctk.CTk):
         self.events = queue.Queue()
         self.busy = False
         self.message_rows = 0
+        self.editing_message = None
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
@@ -139,10 +140,38 @@ class WIPMApp(ctk.CTk):
             justify="left", anchor="w", wraplength=760,
             font=ctk.CTkFont(size=14),
             text_color=("#172033", "#f0f2f6")
-        ).pack(anchor="w", padx=14, pady=(0, 11))
+        ).pack(anchor="w", padx=14, pady=(0, 8))
+
+        actions = ctk.CTkFrame(bubble, fg_color="transparent")
+        actions.pack(anchor="e", padx=8, pady=(0, 7))
+        ctk.CTkButton(
+            actions, text="Copy", width=54, height=24,
+            corner_radius=7, command=lambda value=str(message): self.copy_message(value)
+        ).pack(side="left", padx=3)
+
+        if is_user:
+            ctk.CTkButton(
+                actions, text="Edit", width=54, height=24,
+                corner_radius=7,
+                command=lambda value=str(message): self.edit_message(value)
+            ).pack(side="left", padx=3)
 
         self.message_rows += 1
         self.after(50, lambda: self.chat._parent_canvas.yview_moveto(1.0))
+
+    def copy_message(self, message):
+        self.clipboard_clear()
+        self.clipboard_append(message)
+        self.set_status("Message copied to clipboard.")
+
+    def edit_message(self, message):
+        if self.busy:
+            return
+        self.editing_message = message
+        self.input.delete(0, "end")
+        self.input.insert(0, message)
+        self.input.focus()
+        self.set_status("Editing message — change it, then press Send.")
 
     def set_status(self, message):
         self.status.configure(text=message)
@@ -174,7 +203,24 @@ class WIPMApp(ctk.CTk):
             self.set_status(self.status_text())
             return
 
-        core.db.save_message("user", message, core.active_chat)
+        if self.editing_message is not None:
+            old_message = self.editing_message
+            if not core.db.edit_last_user_message(
+                old_message, message, core.active_chat
+            ):
+                self.add_message("WIPM", "Couldn't find that message to edit.", "system")
+                self.editing_message = None
+                return
+            self.editing_message = None
+            for widget in self.chat.winfo_children():
+                widget.destroy()
+            self.message_rows = 0
+            for role, content, _created_at in core.db.get_messages(core.active_chat):
+                self.add_message("YOU" if role == "user" else "WIPM", content,
+                                 "user" if role == "user" else "assistant")
+        else:
+            core.db.save_message("user", message, core.active_chat)
+
         self.busy = True
         self.input.configure(state="disabled")
         self.send_button.configure(state="disabled")
