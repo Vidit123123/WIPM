@@ -818,7 +818,7 @@ def research_question(question, topic=None):
             result["body"], max_sentences=6, max_chars=1200
         )
         if related_summary and related_summary not in answer:
-            answer = answer + "\\n\\nRelated research:\\n" + related_summary
+            answer = answer + "\n\nRelated research:\n" + related_summary
 
     if not answer:
         return None
