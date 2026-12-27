@@ -47,6 +47,9 @@ PREFERRED_ENTITIES = {
     "python": "Q28865",
     "c++": "Q2407",
     "cpp": "Q2407",
+    "linux": "Q388",
+    "windows": "Q1406",
+    "usa": "Q30",
     "the hobbit": None,
     "black hole": None,
 }
@@ -247,11 +250,21 @@ def get_entity_details(entity_id):
 def search_wikidata(topic):
     """Resolve explicit hints first, then rank Wikidata search candidates."""
     try:
+        raw_topic = str(topic).strip().casefold()
         normalized_topic = normalize(topic)
-        preferred_id = QUERY_ENTITY_HINTS.get(
-            normalized_topic,
-            PREFERRED_ENTITIES.get(normalized_topic)
-        )
+
+        # Symbols such as the plus signs in C++ disappear during ordinary
+        # text normalization, so resolve this spelling before normalization.
+        raw_preferred_entities = {
+            "c++": "Q2407",
+            "ios": "Q48493",
+        }
+        preferred_id = raw_preferred_entities.get(raw_topic)
+        if not preferred_id:
+            preferred_id = QUERY_ENTITY_HINTS.get(
+                normalized_topic,
+                PREFERRED_ENTITIES.get(normalized_topic)
+            )
 
         # Fetch explicit choices directly; they may not appear in search's top results.
         if preferred_id:
@@ -494,22 +507,36 @@ def research_question(question):
     topic = extract_topic(question)
     intent = detect_intent(question)
 
-    # Handle common capital-of-India phrasings directly. Searching the
-    # whole question can otherwise select an unrelated article or no result.
+    # Handle common capital-of-country questions directly rather than
+    # allowing a broad search to select an unrelated result.
     normalized_question = normalize(question)
-    india_capital_question = bool(re.search(
-        r"^(what is the )?capital of india$|^india s capital$|^indias capital$|^what is india s capital$|^what is indias capital$",
+    india_capital_question = bool(re.fullmatch(
+        r"(what is the )?capital of india|india s capital|indias capital",
+        normalized_question
+    ))
+    usa_capital_question = bool(re.fullmatch(
+        r"(what is the )?capital of (the )?(usa|us|united states|america)|"
+        r"(what is )?(the )?capital of america|"
+        r"america s capital|americas capital|"
+        r"(what is )?(the )?capital of the united states",
         normalized_question
     ))
 
-    if india_capital_question:
-        result = search_wikipedia("New Delhi")
+    if india_capital_question or usa_capital_question:
+        country_capital = "New Delhi" if india_capital_question else "Washington, D.C."
+        result = search_wikipedia(country_capital)
         if not result:
             return None
-        result["answer"] = (
-            "New Delhi is the capital of India. It is the seat of "
-            "the Government of India."
-        )
+        if india_capital_question:
+            result["answer"] = (
+                "New Delhi is the capital of India. It is the seat of "
+                "the Government of India."
+            )
+        else:
+            result["answer"] = (
+                "Washington, D.C. is the capital of the United States "
+                "of America."
+            )
         result["intent"] = "location"
         return result
 
