@@ -8,6 +8,8 @@ import os
 import re
 import traceback
 import sys
+from datetime import datetime
+import operator
 
 from database import Database
 
@@ -300,6 +302,9 @@ HELP_TEXT = """
 WIPM COMMANDS
 ------------------------------------------------
 /help            Show this list
+/calc a c b      Calculate a c b (example: /calc 12 + 5)
+/time            Show the current local date and time
+/version         Show WIPM version
 /prepare         Build training data from data/raw/
 /train [steps]   Train or resume the model (Ctrl+C saves)
 /status          Show data and model status
@@ -494,6 +499,40 @@ def process_command(message):
 
     if command == "/help":
         return HELP_TEXT
+
+    if command == "/calc":
+        parts = argument.split()
+        if len(parts) != 3:
+            return "Usage: /calc a operator b (example: /calc 12 + 5)"
+        left_text, symbol, right_text = parts
+        operations = {
+            "+": operator.add,
+            "-": operator.sub,
+            "*": operator.mul,
+            "/": operator.truediv,
+            "//": operator.floordiv,
+            "%": operator.mod,
+            "**": operator.pow,
+        }
+        if symbol not in operations:
+            return "Supported operators: +, -, *, /, //, %, **"
+        try:
+            left = float(left_text)
+            right = float(right_text)
+            result = operations[symbol](left, right)
+            if isinstance(result, float) and result.is_integer():
+                result = int(result)
+            return f"{left_text} {symbol} {right_text} = {result}"
+        except ZeroDivisionError:
+            return "Error: division by zero is not allowed."
+        except (ValueError, OverflowError) as error:
+            return "Calculation error: " + str(error)
+
+    if command in ("/time", "/titme"):
+        return "Local date and time: " + datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+
+    if command == "/version":
+        return f"{APP_NAME} version {VERSION}"
 
     if command == "/web":
         if not RESEARCH_AVAILABLE:
