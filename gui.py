@@ -36,11 +36,15 @@ class WIPMApp(ctk.CTk):
             font=ctk.CTkFont(size=12), text_color=("gray65", "gray65")
         ).pack(anchor="w")
 
-        self.web_button = ctk.CTkButton(
-            header, text=self.web_button_text(), width=155, height=36,
-            command=self.toggle_web
+        self.web_status = ctk.CTkLabel(
+            header,
+            text="● WEB RESEARCH ON" if core.RESEARCH_AVAILABLE
+            else "● WEB RESEARCH UNAVAILABLE",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=("#168a55", "#55d69a") if core.RESEARCH_AVAILABLE
+            else ("#b7791f", "#f0b35a")
         )
-        self.web_button.grid(row=0, column=1, padx=(8, 20), pady=18)
+        self.web_status.grid(row=0, column=1, padx=22, pady=18)
 
         # Conversation area
         self.chat = ctk.CTkScrollableFrame(
@@ -90,20 +94,15 @@ class WIPMApp(ctk.CTk):
         self.add_message(
             "WIPM",
             "Welcome! I'm WIPM, your personal AI research assistant.\n"
-            "Ask a question or enable Web Research for sourced answers.",
+            "Ask a question. Web research is always enabled for factual queries.",
             "assistant"
         )
         self.input.focus()
         self.after(100, self.process_events)
         self.protocol("WM_DELETE_WINDOW", self.close_app)
 
-    def web_button_text(self):
-        return "Web Research: " + ("ON" if core.web_enabled else "OFF")
-
     def status_text(self):
-        return "Ready  •  Neural model loads when needed  •  Web research " + (
-            "ON" if core.web_enabled else "OFF"
-        )
+        return "Ready  •  Web research always ON  •  Neural model used as fallback"
 
     def add_message(self, sender, message, kind="assistant"):
         row = ctk.CTkFrame(self.chat, fg_color="transparent")
@@ -148,12 +147,6 @@ class WIPMApp(ctk.CTk):
     def set_status(self, message):
         self.status.configure(text=message)
 
-    def toggle_web(self):
-        result = core.process_command("/web")
-        self.web_button.configure(text=self.web_button_text())
-        self.set_status(self.status_text())
-        self.add_message("WIPM", result, "system")
-
     def new_chat(self):
         result = core.command_new()
         for widget in self.chat.winfo_children():
@@ -178,7 +171,6 @@ class WIPMApp(ctk.CTk):
             return
         if command_result is not None:
             self.add_message("WIPM", command_result, "system")
-            self.web_button.configure(text=self.web_button_text())
             self.set_status(self.status_text())
             return
 
