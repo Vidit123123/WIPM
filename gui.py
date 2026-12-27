@@ -140,7 +140,7 @@ class WIPMApp(ctk.CTk):
         research_source = None
 
         if kind == "assistant" and display_text.startswith("ARTICLE: "):
-            parts = display_text.split("\\n", 2)
+            parts = display_text.split("\n", 2)
             research_title = parts[0].removeprefix("ARTICLE: ").strip()
             if len(parts) > 1 and parts[1].startswith("SOURCE: "):
                 research_source = parts[1].removeprefix("SOURCE: ").strip()
