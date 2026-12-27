@@ -14,7 +14,7 @@ from database import Database
 from topic_extractor import extract_topic
 
 try:
-    from research_engine import correct_question, extract_topic, research_question
+    from research_engine import correct_question, research_question
     RESEARCH_AVAILABLE = True
 except Exception as research_error:
     RESEARCH_AVAILABLE = False
