@@ -11,6 +11,8 @@ import sys
 
 from database import Database
 
+from topic_extractor import extract_topic
+
 try:
     from research_engine import correct_question, extract_topic, research_question
     RESEARCH_AVAILABLE = True
@@ -214,8 +216,9 @@ def research_multiple(message):
         topic = extract_topic(question)
 
         print(f"\n[WIPM] Researching question {index}: {question}")
+        print(f"[WIPM] Extracted topic: {topic}")
 
-        result = research_question(question)
+        result = research_question(question, topic=topic)
 
         if result:
             answers.append(
