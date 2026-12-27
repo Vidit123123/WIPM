@@ -328,7 +328,7 @@ def get_article(title):
             "prop": "extracts",
             "explaintext": 1,
             "exintro": 0,
-            "exchars": 12000,
+            "exchars": 0,
             "redirects": 1,
             "titles": title,
             "format": "json"
