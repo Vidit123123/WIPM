@@ -1143,8 +1143,13 @@ def research_question(question, topic=None):
     # Expand short source material with related research topics.
     result = expand_research(topic, result, minimum_words=3000)
 
-    # Use a known accurate short explanation when available.
-    answer = simple_explanation(topic)
+    # Use canned explanations only for definition-style questions.
+    # They must not override questions asking for a specific person or fact.
+    answer = (
+        simple_explanation(topic)
+        if intent in ("definition", "general")
+        else None
+    )
 
     # Keep the book-author example.
     if (
