@@ -213,8 +213,7 @@ def research_multiple(message):
         if result:
             answers.append(
                 f"ARTICLE: {result['title']}\n"
-                f"{result['answer']}\n"
-                "SOURCE: Wikipedia"
+                f"{result['answer']}"
             )
         else:
             answers.append(
