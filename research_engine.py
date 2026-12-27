@@ -476,7 +476,7 @@ def search_mediawiki_site(api_url, site_name, topic, base_url):
             body = next(
                 (item.get("extract", "") for item in page_data.values()), ""
             )
-            body = html.unescape(re.sub(r"\\s+", " ", body)).strip()
+            body = html.unescape(re.sub(r"\s+", " ", body)).strip()
             if len(body) < 40:
                 continue
             score = relevance_score(topic, title, body)
