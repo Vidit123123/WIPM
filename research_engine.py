@@ -2,16 +2,35 @@
 import html
 import re
 import unicodedata
+from functools import lru_cache
 from urllib.parse import quote
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 
 HEADERS = {
-    "User-Agent": "WIPM/9.3 educational research project (contact: local user)"
+    "User-Agent": "WIPM/9.3 (https://github.com/Vidit123123/WIPM; educational research project)"
 }
+
+# Wikimedia may temporarily return HTTP 429 when requests arrive too quickly.
+# Respect Retry-After and use bounded exponential backoff for transient errors.
+RETRY_POLICY = Retry(
+    total=3,
+    connect=3,
+    read=3,
+    status=3,
+    backoff_factor=1,
+    status_forcelist=(429, 500, 502, 503, 504),
+    allowed_methods=frozenset(["GET"]),
+    respect_retry_after_header=True,
+)
+SESSION = requests.Session()
+SESSION.headers.update(HEADERS)
+SESSION.mount("https://", HTTPAdapter(max_retries=RETRY_POLICY))
 
 CORRECTIONS = {
     "photosynthesys": "photosynthesis",
@@ -134,8 +153,9 @@ def normalize(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+@lru_cache(maxsize=128)
 def get_wikidata_results(topic):
-    response = requests.get(
+    response = SESSION.get(
         WIKIDATA_API,
         params={
             "action": "wbsearchentities",
@@ -186,6 +206,7 @@ def score_entity(entity, topic):
     return score
 
 
+@lru_cache(maxsize=256)
 def get_entity_details(entity_id):
     response = requests.get(
         WIKIDATA_API,
@@ -269,6 +290,7 @@ def search_wikidata(topic):
 # WIKIPEDIA SEARCH AND ARTICLE RETRIEVAL
 # ============================================================
 
+@lru_cache(maxsize=128)
 def get_wikipedia_results(topic):
     response = requests.get(
         WIKIPEDIA_API,
@@ -287,6 +309,7 @@ def get_wikipedia_results(topic):
     return response.json().get("query", {}).get("search", [])
 
 
+@lru_cache(maxsize=128)
 def get_article(title):
     response = requests.get(
         WIKIPEDIA_API,
