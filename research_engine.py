@@ -607,8 +607,26 @@ def select_best_source(question, topic=None):
             topic, result.get("title", ""), result.get("body", "")
         )
         body = normalize(result.get("body", ""))
+        title_text = normalize(result.get("title", ""))
         if len(body) < 60 or result["relevance"] < 35:
             continue
+
+        # Definition questions must use a source whose title or opening
+        # actually identifies the subject. This rejects incidental mentions
+        # in dated calendar pages and unrelated articles.
+        if detect_intent(question) == "definition":
+            subject_words = set(normalize(topic).split()) - {
+                "what", "is", "are", "the", "a", "an"
+            }
+            title_words = set(title_text.split())
+            opening = " " + body[:350] + " "
+            title_match = bool(subject_words and subject_words & title_words)
+            opening_match = bool(
+                subject_words and all(word in opening for word in subject_words)
+            )
+            if not (title_match or opening_match):
+                continue
+
         candidates.append(result)
 
     if not candidates:
@@ -662,6 +680,17 @@ def simple_explanation(topic):
             "Time is the continuous progression of events from "
             "the past, through the present, and into the future. "
             "We use clocks and calendars to measure it."
+        ),
+
+        "porn": (
+            "Pornography is sexually explicit material made primarily "
+            "for adults. It is not a reliable source of information about "
+            "real relationships, consent, or sexual health."
+        ),
+        "pornography": (
+            "Pornography is sexually explicit material made primarily "
+            "for adults. It is not a reliable source of information about "
+            "real relationships, consent, or sexual health."
         ),
     }
 
@@ -1087,10 +1116,18 @@ def search_company_leadership(question):
         return None
 
 
+DEFINITION_TOPIC_ALIASES = {
+    "porn": "pornography",
+    "ai": "artificial intelligence",
+}
+
+
 def research_question(question, topic=None):
     question = correct_question(question)
     topic = str(topic or extract_topic(question)).strip()
     intent = detect_intent(question)
+    normalized_topic = normalize(topic)
+    topic = DEFINITION_TOPIC_ALIASES.get(normalized_topic, topic)
 
     # Resolve current officeholders from structured, live Wikidata statements.
     current_officeholder = search_current_officeholder(question)
@@ -1143,8 +1180,8 @@ def research_question(question, topic=None):
     # Expand short source material with related research topics.
     result = expand_research(topic, result, minimum_words=3000)
 
-    # Use canned explanations only for definition-style questions.
-    # They must not override questions asking for a specific person or fact.
+    # Use concise built-in educational definitions where available.
+    # These are deliberately non-explicit for age-sensitive subjects.
     answer = (
         simple_explanation(topic)
         if intent in ("definition", "general")
