@@ -901,6 +901,110 @@ def search_current_officeholder(question):
         return None
 
 
+
+def search_company_leadership(question):
+    """Resolve company founders, CEOs, and chairpersons from Wikidata."""
+    normalized = normalize(question)
+    patterns = (
+        ("founder", r"who is (?:the )?founder of (.+)"),
+        ("founder", r"who founded (.+)"),
+        ("ceo", r"who is (?:the )?(?:current )?ceo of (.+)"),
+        ("chairperson", r"who is (?:the )?(?:current )?chairperson of (.+)"),
+        ("chairperson", r"who is (?:the )?chairman of (.+)"),
+    )
+
+    relation = None
+    company_name = None
+    for candidate_relation, pattern in patterns:
+        match = re.fullmatch(pattern, normalized)
+        if match:
+            relation = candidate_relation
+            company_name = match.group(1).strip()
+            break
+
+    if not relation or not company_name:
+        return None
+
+    property_ids = {
+        "founder": "P112",
+        "ceo": "P169",
+        "chairperson": "P488",
+    }
+
+    try:
+        company = search_wikidata(company_name)
+        if not company or not company.get("id"):
+            return None
+
+        response = SESSION.get(
+            WIKIDATA_API,
+            params={
+                "action": "wbgetentities",
+                "ids": company["id"],
+                "props": "claims",
+                "format": "json",
+            },
+            timeout=15,
+        )
+        response.raise_for_status()
+        entity = response.json().get("entities", {}).get(company["id"], {})
+        statements = entity.get("claims", {}).get(property_ids[relation], [])
+
+        statements = sorted(
+            statements,
+            key=lambda statement: (
+                statement.get("rank") == "preferred",
+                statement.get("rank") == "normal",
+            ),
+            reverse=True,
+        )
+
+        people = []
+        seen_ids = set()
+        for statement in statements:
+            value = (
+                statement.get("mainsnak", {})
+                .get("datavalue", {})
+                .get("value", {})
+            )
+            person_id = value.get("id") if isinstance(value, dict) else None
+            if not person_id or person_id in seen_ids:
+                continue
+            seen_ids.add(person_id)
+            person = get_entity_details(person_id)
+            if person.get("label"):
+                people.append(person)
+
+        if not people:
+            return None
+
+        names = [person["label"] for person in people]
+        if relation == "founder":
+            role = "founder" if len(names) == 1 else "founders"
+            answer = f"{company['label']} was founded by " + ", ".join(names) + "."
+            title = f"Founders of {company['label']}"
+        else:
+            role_name = "CEO" if relation == "ceo" else "chairperson"
+            answer = f"The {role_name} of {company['label']} is {names[0]}."
+            title = f"{role_name} of {company['label']}"
+
+        return {
+            "title": title,
+            "body": answer,
+            "source": "Wikidata",
+            "url": "https://www.wikidata.org/wiki/" + company["id"],
+            "topic": company["label"],
+            "relevance": 100,
+            "wikidata_id": company["id"],
+            "entity_description": company.get("description", ""),
+            "entity_label": company["label"],
+            "answer": answer,
+            "intent": "company_" + relation,
+        }
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
+
+
 def research_question(question, topic=None):
     question = correct_question(question)
     topic = str(topic or extract_topic(question)).strip()
@@ -910,6 +1014,11 @@ def research_question(question, topic=None):
     current_officeholder = search_current_officeholder(question)
     if current_officeholder:
         return current_officeholder
+
+    # Resolve company founders and executives from structured Wikidata claims.
+    company_leadership = search_company_leadership(question)
+    if company_leadership:
+        return company_leadership
 
     # Handle common capital-of-country questions directly rather than
     # allowing a broad search to select an unrelated result.
