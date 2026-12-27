@@ -688,6 +688,67 @@ def shorten_answer(text, max_sentences=5, max_chars=1100):
     return " ".join(selected)
 
 
+def expand_research(topic, primary_result, minimum_words=3000):
+    """Collect related topic sources when the primary article is too short."""
+    primary_body = primary_result.get("body", "")
+    if len(primary_body.split()) >= minimum_words:
+        return primary_result
+
+    angles = (
+        "process and working",
+        "types and characteristics",
+        "importance and effects",
+        "uses and applications",
+    )
+    combined_parts = [primary_body]
+    related_sources = []
+    seen_titles = {normalize(primary_result.get("title", ""))}
+
+    for angle in angles:
+        related_topic = f"{topic} {angle}"
+        candidate = select_best_source(
+            f"What is {related_topic}?", related_topic
+        )
+        if not candidate:
+            continue
+
+        title_key = normalize(candidate.get("title", ""))
+        if not title_key or title_key in seen_titles:
+            continue
+
+        body = candidate.get("body", "").strip()
+        if len(body.split()) < 40:
+            continue
+
+        seen_titles.add(title_key)
+        combined_parts.append(body)
+        related_sources.append({
+            "title": candidate.get("title", ""),
+            "source": candidate.get("source", ""),
+            "url": candidate.get("url", ""),
+            "topic": related_topic,
+        })
+
+        # Stop once the gathered source material is sufficiently substantial.
+        if sum(len(part.split()) for part in combined_parts) >= minimum_words:
+            break
+
+    if related_sources:
+        primary_result["body"] = "\n\n".join(combined_parts)
+        primary_result["expanded_topics"] = [
+            item["topic"] for item in related_sources
+        ]
+        primary_result["related_sources"] = related_sources
+        primary_result["research_expanded"] = True
+    else:
+        primary_result["research_expanded"] = False
+
+    primary_result["research_word_count"] = len(
+        primary_result.get("body", "").split()
+    )
+    return primary_result
+
+
 def research_question(question, topic=None):
     question = correct_question(question)
     topic = str(topic or extract_topic(question)).strip()
@@ -731,6 +792,9 @@ def research_question(question, topic=None):
     if not result:
         return None
 
+    # Expand short source material with related research topics.
+    result = expand_research(topic, result, minimum_words=3000)
+
     # Use a known accurate short explanation when available.
     answer = simple_explanation(topic)
 
@@ -746,7 +810,15 @@ def research_question(question, topic=None):
 
     # Otherwise create a shorter answer from the article.
     if not answer:
-        answer = shorten_answer(result["body"])
+        answer = shorten_answer(
+            result["body"], max_sentences=10, max_chars=2200
+        )
+    elif result.get("research_expanded"):
+        related_summary = shorten_answer(
+            result["body"], max_sentences=6, max_chars=1200
+        )
+        if related_summary and related_summary not in answer:
+            answer = answer + "\\n\\nRelated research:\\n" + related_summary
 
     if not answer:
         return None
