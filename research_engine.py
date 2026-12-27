@@ -1139,6 +1139,26 @@ def research_question(question, topic=None):
     normalized_topic = normalize(topic)
     topic = DEFINITION_TOPIC_ALIASES.get(normalized_topic, topic)
 
+    # Built-in definitions must not depend on external article retrieval.
+    # Otherwise a valid local explanation is lost whenever every source
+    # rejects the topic or the network is unavailable.
+    builtin_answer = (
+        simple_explanation(topic)
+        if intent in ("definition", "general")
+        else None
+    )
+    if builtin_answer:
+        return {
+            "title": topic.title(),
+            "body": builtin_answer,
+            "source": "WIPM Built-in Knowledge",
+            "url": "",
+            "topic": topic,
+            "relevance": 100,
+            "answer": builtin_answer,
+            "intent": intent,
+        }
+
     # Resolve current officeholders from structured, live Wikidata statements.
     current_officeholder = search_current_officeholder(question)
     if current_officeholder:
