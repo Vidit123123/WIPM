@@ -821,7 +821,7 @@ def search_current_officeholder(question):
         "india": ("Q668", "P6", "Prime Minister of India"),
     }
 
-    if not re.search(r"\\bwho is\\b|\\bwho s the\\b", normalized):
+    if not re.search(r"\bwho is\b|\bwho s the\b", normalized):
         return None
 
     is_president = "president" in normalized
