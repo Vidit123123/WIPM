@@ -77,9 +77,8 @@ db = Database()
 
 active_chat = db.active_conversation_id
 
-# The neural model answers by default.
-# Type /web to let Wikipedia research answer factual questions.
-web_enabled = False
+# Web research is always enabled when the research engine is available.
+web_enabled = True
 
 trainer = None
 trainer_error = None
@@ -305,7 +304,7 @@ WIPM COMMANDS
 /train [steps]   Train or resume the model (Ctrl+C saves)
 /status          Show data and model status
 /temp [0-1.5]    Show or set answer randomness
-/web             Toggle Wikipedia research ON/OFF
+/web             Show web research status (always ON)
 /remember text   Save a memory
 /memory          Show saved memories
 /forget          Clear saved memories
@@ -497,18 +496,9 @@ def process_command(message):
         return HELP_TEXT
 
     if command == "/web":
-
         if not RESEARCH_AVAILABLE:
-            return (
-                "Web research is unavailable: "
-                + RESEARCH_ERROR
-            )
-
-        web_enabled = not web_enabled
-
-        return "Web research is now " + (
-            "ON." if web_enabled else "OFF."
-        )
+            return "Web research is unavailable: " + RESEARCH_ERROR
+        return "Web research is always ON."
 
     if command == "/prepare":
         return command_prepare()
@@ -568,8 +558,8 @@ def main():
     print(paint("=" * 60, Colors.MAGENTA))
 
     print(paint("Neural model:", Colors.BLUE), "loads when you chat or train")
-    web_state = "ON" if web_enabled else "OFF"
-    state_color = Colors.GREEN if web_enabled else Colors.YELLOW
+    state_color = Colors.GREEN if RESEARCH_AVAILABLE else Colors.YELLOW
+    web_state = "ALWAYS ON" if RESEARCH_AVAILABLE else "UNAVAILABLE"
     print(paint("Web research:", Colors.BLUE), paint(web_state, state_color))
     print(paint("\nType /help for commands, /exit to quit.\n", Colors.DIM))
 
