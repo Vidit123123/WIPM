@@ -89,38 +89,31 @@ def correct_question(question):
 
 
 def extract_topic(question):
+    """Remove question wording while preserving the actual subject."""
     topic = question.lower().strip()
-
     patterns = [
-        r"\bwhat is\b", r"\bwhat are\b",
-        r"\bwho is\b", r"\bwho was\b",
-        r"\bwho were\b", r"\bwho wrote\b",
-        r"\bwho invented\b", r"\bwho discovered\b",
-        r"\bwhen was\b", r"\bwhen did\b",
-        r"\bwhere is\b", r"\bwhere was\b",
-        r"\bwhy is\b", r"\bwhy does\b",
-        r"\bhow does\b", r"\bhow do\b",
-        r"\bhow did\b", r"\bexplain\b",
-        r"\bdescribe\b", r"\bdefine\b",
-        r"\btell me about\b",
-        r"\bgive me information about\b",
-        r"\binform me about\b",
+        r"\\bwhat happens? if\\b", r"\\bwhat will happen if\\b",
+        r"\\bwhy do we\\b", r"\\bwhy does\\b", r"\\bwhy do\\b",
+        r"\\bwhat is\\b", r"\\bwhat are\\b",
+        r"\\bwho is\\b", r"\\bwho was\\b", r"\\bwho were\\b",
+        r"\\bwho wrote\\b", r"\\bwho invented\\b",
+        r"\\bwho discovered\\b", r"\\bwhen was\\b",
+        r"\\bwhen did\\b", r"\\bwhere is\\b", r"\\bwhere was\\b",
+        r"\\bhow does\\b", r"\\bhow do\\b", r"\\bhow did\\b",
+        r"\\bexplain\\b", r"\\bdescribe\\b", r"\\bdefine\\b",
+        r"\\btell me about\\b", r"\\bgive me information about\\b",
+        r"\\binform me about\\b",
     ]
-
     for pattern in patterns:
         topic = re.sub(pattern, " ", topic)
-
     topic = re.sub(
-        r"\b(to an? \d+(?:st|nd|rd|th)? grader|"
-        r"for class \d+|for grade \d+|"
-        r"in simple words|in simple language|"
-        r"briefly|in short|in detail|for beginners)\b",
-        " ",
-        topic
+        r"\\b(to an? \\d+(?:st|nd|rd|th)? grader|for class \\d+|"
+        r"for grade \\d+|in simple words|in simple language|"
+        r"briefly|in short|in detail|for beginners)\\b", " ", topic
     )
-
     topic = re.sub(r"[?!.,]", " ", topic)
-    return re.sub(r"\s+", " ", topic).strip()
+    topic = re.sub(r"\\s+", " ", topic).strip()
+    return topic
 
 
 def detect_intent(question):
@@ -434,116 +427,47 @@ DBPEDIA_LOOKUP_API = "https://lookup.dbpedia.org/api/search"
 
 
 def relevance_score(topic, title, body=""):
-    """Rank a result using topic-word overlap and exact title matches."""
-    query = set(normalize(topic).split())
-    title_words = set(normalize(title).split())
-    body_words = set(normalize(body).split())
-    if not query:
+    """Prefer precise subject matches over accidental word overlap."""
+    query_text = normalize(topic)
+    title_text = normalize(title)
+    body_text = normalize(body)
+    query_words = set(query_text.split())
+    title_words = set(title_text.split())
+    body_words = set(body_text.split())
+    if not query_words or not title_words:
         return 0
-    title_match = len(query & title_words) / len(query)
-    body_match = len(query & body_words) / len(query)
-    score = title_match * 75 + body_match * 25
-    if normalize(title) == normalize(topic):
-        score += 50
-    return round(score, 2)
 
+    title_coverage = len(query_words & title_words) / len(query_words)
+    body_coverage = len(query_words & body_words) / len(query_words)
+    title_precision = len(query_words & title_words) / len(title_words)
 
-def search_mediawiki_site(api_url, site_name, topic, base_url):
-    """Search a Wikimedia sister project and retrieve its lead text."""
-    try:
-        response = SESSION.get(
-            api_url,
-            params={"action": "query", "list": "search",
-                    "srsearch": topic, "srlimit": 5, "format": "json"},
-            timeout=15
-        )
-        response.raise_for_status()
-        pages = response.json().get("query", {}).get("search", [])
-        best = None
-        for page in pages:
-            title = page.get("title", "")
-            if not title:
-                continue
-            article_response = SESSION.get(
-                api_url,
-                params={"action": "query", "prop": "extracts",
-                        "explaintext": 1, "exintro": 1, "exchars": 3500,
-                        "redirects": 1, "titles": title, "format": "json"},
-                timeout=15
-            )
-            article_response.raise_for_status()
-            page_data = article_response.json().get("query", {}).get("pages", {})
-            body = next(
-                (item.get("extract", "") for item in page_data.values()), ""
-            )
-            body = html.unescape(re.sub(r"\s+", " ", body)).strip()
-            if len(body) < 40:
-                continue
-            score = relevance_score(topic, title, body)
-            candidate = {
-                "title": title, "body": body, "source": site_name,
-                "url": base_url + quote(title.replace(" ", "_")),
-                "topic": topic, "relevance": score
-            }
-            if best is None or score > best["relevance"]:
-                best = candidate
-        return best
-    except (requests.RequestException, ValueError, KeyError):
-        return None
+    score = title_coverage * 65 + body_coverage * 15 + title_precision * 20
 
+    if title_text == query_text:
+        score += 100
+    elif query_text and (query_text in title_text or title_text in query_text):
+        score += 45
 
-def search_dbpedia(topic):
-    """Retrieve a description from DBpedia's lookup service."""
-    try:
-        response = SESSION.get(
-            DBPEDIA_LOOKUP_API,
-            params={"query": topic, "format": "JSON", "maxResults": 5},
-            headers={**HEADERS, "Accept": "application/json"},
-            timeout=15
-        )
-        response.raise_for_status()
-        docs = response.json().get("docs", [])
-        best = None
-        for item in docs:
-            title = item.get("label", [""])[0]
-            description = item.get("comment", [""])[0]
-            resource = item.get("resource", [""])[0]
-            if not title or not description:
-                continue
-            score = relevance_score(topic, title, description)
-            candidate = {
-                "title": title, "body": html.unescape(description),
-                "source": "DBpedia",
-                "url": resource or "https://www.dbpedia.org/",
-                "topic": topic, "relevance": score
-            }
-            if best is None or score > best["relevance"]:
-                best = candidate
-        return best
-    except (requests.RequestException, ValueError, KeyError, TypeError):
-        return None
+    # Penalize titles that merely contain the subject as one word in an
+    # unrelated chapter, language lesson, or broad collection.
+    extra_title_words = title_words - query_words
+    if extra_title_words:
+        score -= min(45, len(extra_title_words) * 12)
 
+    # Very short or generic introductions are poor answers even when their
+    # titles happen to match.
+    if len(body_text) < 100:
+        score -= 20
+    generic_openings = (
+        "welcome to the", "this book is about", "this wikibook",
+        "in this chapter", "this page"
+    )
+    if body_text.startswith(generic_openings):
+        score -= 25
 
-def search_wikidata_source(topic):
-    """Use Wikidata's structured entity description as a result."""
-    entity = search_wikidata(topic)
-    if not entity or not entity.get("description"):
-        return None
-    description = entity["description"].strip()
-    return {
-        "title": entity["label"], "body": description,
-        "source": "Wikidata",
-        "url": "https://www.wikidata.org/wiki/" + entity["id"],
-        "topic": topic,
-        "relevance": relevance_score(topic, entity["label"], description),
-        "wikidata_id": entity["id"],
-        "entity_description": description,
-        "entity_label": entity["label"]
-    }
-
-
+    return round(max(0, score), 2)
 def select_best_source(question):
-    """Search all five websites and choose the most relevant result."""
+    """Search all five sites and reject weak or misleading matches."""
     topic = extract_topic(question) or question.strip()
     searches = (
         lambda: search_wikipedia(question),
@@ -560,229 +484,31 @@ def select_best_source(question):
     )
     candidates = []
     for search in searches:
-        result = search()
-        if result:
-            candidates.append(result)
+        try:
+            result = search()
+        except Exception:
+            result = None
+        if not result:
+            continue
+
+        # Re-score every source consistently using the cleaned subject.
+        result["relevance"] = relevance_score(
+            topic, result.get("title", ""), result.get("body", "")
+        )
+        body = normalize(result.get("body", ""))
+        if len(body) < 60 or result["relevance"] < 35:
+            continue
+        candidates.append(result)
+
     if not candidates:
         return None
+
     candidates.sort(
         key=lambda item: (
             item.get("relevance", 0),
-            min(len(item.get("body", "")), 1500)
+            min(len(item.get("body", "")), 1200)
         ),
         reverse=True
     )
-    best = candidates[0]
-    return best if best.get("relevance", 0) >= 15 else None
+    return candidates[0]
 
-
-# ============================================================
-# ANSWER GENERATION
-# ============================================================
-
-def simple_explanation(topic):
-    topic = normalize(topic)
-
-    explanations = {
-        "photosynthesis": (
-            "Photosynthesis is the process by which green "
-            "plants make their own food. They use sunlight, "
-            "water and carbon dioxide to produce glucose. "
-            "Oxygen is released into the air."
-        ),
-
-        "black hole": (
-            "A black hole is a region of space where gravity "
-            "is so strong that nothing can escape from inside "
-            "its event horizon, not even light."
-        ),
-
-        "python": (
-            "Python is a high-level, general-purpose programming "
-            "language. It is known for its readable syntax and "
-            "is used in web development, automation, data science, "
-            "artificial intelligence and many other fields."
-        ),
-
-        "gravity": (
-            "Gravity is the attraction between objects that "
-            "have mass. Earth's gravity pulls objects toward "
-            "its centre."
-        ),
-
-        "time": (
-            "Time is the continuous progression of events from "
-            "the past, through the present, and into the future. "
-            "We use clocks and calendars to measure it."
-        ),
-    }
-
-    return explanations.get(topic)
-
-
-def shorten_answer(text, max_sentences=5, max_chars=1100):
-    text = re.sub(r"\s+", " ", text).strip()
-
-    if not text:
-        return ""
-
-    # Split into sentences while preserving basic punctuation.
-    sentences = re.split(
-        r"(?<=[.!?])\s+(?=[A-Z0-9])",
-        text
-    )
-
-    selected = []
-    current_length = 0
-
-    for sentence in sentences:
-        sentence = sentence.strip()
-
-        if not sentence:
-            continue
-
-        if len(selected) >= max_sentences:
-            break
-
-        if current_length + len(sentence) > max_chars:
-            if not selected:
-                return sentence[:max_chars].rsplit(" ", 1)[0] + "..."
-            break
-
-        selected.append(sentence)
-        current_length += len(sentence)
-
-    return " ".join(selected)
-
-
-def research_question(question):
-    question = correct_question(question)
-    topic = extract_topic(question)
-    intent = detect_intent(question)
-
-    # Handle common capital-of-country questions directly rather than
-    # allowing a broad search to select an unrelated result.
-    normalized_question = normalize(question)
-    india_capital_question = bool(re.fullmatch(
-        r"(what is the )?capital of india|india s capital|indias capital",
-        normalized_question
-    ))
-    usa_capital_question = bool(re.fullmatch(
-        r"(what is the )?capital of (the )?(usa|us|united states|america)|"
-        r"(what is )?(the )?capital of america|"
-        r"america s capital|americas capital|"
-        r"(what is )?(the )?capital of the united states",
-        normalized_question
-    ))
-
-    if india_capital_question or usa_capital_question:
-        country_capital = "New Delhi" if india_capital_question else "Washington, D.C."
-        result = search_wikipedia(country_capital)
-        if not result:
-            return None
-        if india_capital_question:
-            result["answer"] = (
-                "New Delhi is the capital of India. It is the seat of "
-                "the Government of India."
-            )
-        else:
-            result["answer"] = (
-                "Washington, D.C. is the capital of the United States "
-                "of America."
-            )
-        result["intent"] = "location"
-        return result
-
-    result = select_best_source(question)
-
-    if not result:
-        return None
-
-    # Use a known accurate short explanation when available.
-    answer = simple_explanation(topic)
-
-    # Keep the book-author example.
-    if (
-        intent == "author"
-        and normalize(topic) == "the hobbit"
-    ):
-        answer = (
-            "The Hobbit was written by J. R. R. Tolkien "
-            "and first published in 1937."
-        )
-
-    # Otherwise create a shorter answer from the article.
-    if not answer:
-        answer = shorten_answer(result["body"])
-
-    if not answer:
-        return None
-
-    result["answer"] = answer
-    result["intent"] = intent
-
-    return result
-
-
-# ============================================================
-# OUTPUT FORMATTING
-# ============================================================
-
-def format_research(result):
-    if not result:
-        return (
-            "\nWIPM couldn't find a sufficiently relevant article.\n"
-            "Try asking with a more specific topic.\n"
-        )
-
-    return (
-        "\n=======================================================\n"
-        f"RESEARCH: {result['title']}\n"
-        f"Source: {result.get('source', 'Wikipedia')}\n"
-        f"Intent: {result['intent']}\n"
-        + (
-            f"Identified as: {result['entity_description']} "
-            f"(Wikidata {result['wikidata_id']})\n"
-            if result.get("wikidata_id") else ""
-        )
-        + "\nANSWER:\n"
-        f"{result['answer']}\n"
-        "\n=======================================================\n"
-    )
-
-
-def search_web(question):
-    return format_research(
-        research_question(question)
-    )
-
-
-# ============================================================
-# TEST MODE
-# ============================================================
-
-if __name__ == "__main__":
-
-    print("=" * 55)
-    print("WIPM V-9.0")
-    print("RESEARCH ENGINE")
-    print("=" * 55)
-
-    while True:
-        question = input("\nWhat should I research? ").strip()
-
-        if question.lower() in ("exit", "quit"):
-            break
-
-        print("\n[WIPM] Researching:", question)
-
-        topic = extract_topic(correct_question(question))
-        print("[WIPM] Extracted topic:", topic)
-
-        result = research_question(question)
-
-        if result:
-            print(format_research(result))
-            print("Relevance score:", result["relevance"])
-        else:
-            print("\n[WIPM] No sufficiently relevant result found.")
