@@ -76,6 +76,20 @@ def _gpu_info():
                 return {"gpu": name.strip(), "vram_gb": round(float(memory.strip()) / 1024, 2)}
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
+    lspci = shutil.which("lspci")
+    if lspci:
+        try:
+            output = subprocess.check_output(
+                [lspci], text=True, timeout=3, stderr=subprocess.DEVNULL
+            )
+            for line in output.splitlines():
+                lower = line.lower()
+                if ("vga compatible controller" in lower
+                        or "3d controller" in lower
+                        or "display controller" in lower):
+                    return {"gpu": line.split(":", 2)[-1].strip(), "vram_gb": None}
+        except (OSError, subprocess.SubprocessError):
+            pass
     return {"gpu": "Not detected (or unsupported)", "vram_gb": None}
 
 
