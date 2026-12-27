@@ -809,10 +809,107 @@ def expand_research(topic, primary_result, minimum_words=3000):
     return primary_result
 
 
+def search_current_officeholder(question):
+    """Resolve supported current national officeholders from Wikidata statements."""
+    normalized = normalize(question)
+
+    countries = {
+        "united states": ("Q30", "P35", "President of the United States"),
+        "usa": ("Q30", "P35", "President of the United States"),
+        "us": ("Q30", "P35", "President of the United States"),
+        "america": ("Q30", "P35", "President of the United States"),
+        "india": ("Q668", "P6", "Prime Minister of India"),
+    }
+
+    if not re.search(r"\\bwho is\\b|\\bwho s the\\b", normalized):
+        return None
+
+    is_president = "president" in normalized
+    is_prime_minister = "prime minister" in normalized
+    if not (is_president or is_prime_minister):
+        return None
+
+    selected = None
+    for country, details in countries.items():
+        if country in normalized:
+            selected = details
+            break
+    if not selected:
+        return None
+
+    country_id, property_id, position = selected
+    if is_president and property_id != "P35":
+        return None
+    if is_prime_minister and property_id != "P6":
+        return None
+
+    try:
+        response = SESSION.get(
+            WIKIDATA_API,
+            params={
+                "action": "wbgetentities",
+                "ids": country_id,
+                "props": "claims",
+                "format": "json"
+            },
+            timeout=15
+        )
+        response.raise_for_status()
+        entity = response.json().get("entities", {}).get(country_id, {})
+        statements = entity.get("claims", {}).get(property_id, [])
+
+        # Prefer the preferred-rank statement, then a normal-rank statement.
+        statements.sort(
+            key=lambda statement: (
+                statement.get("rank") == "preferred",
+                statement.get("rank") == "normal"
+            ),
+            reverse=True
+        )
+        person_id = None
+        for statement in statements:
+            value = (
+                statement.get("mainsnak", {})
+                .get("datavalue", {})
+                .get("value", {})
+            )
+            if isinstance(value, dict) and value.get("id"):
+                person_id = value["id"]
+                break
+
+        if not person_id:
+            return None
+
+        person = get_entity_details(person_id)
+        if not person.get("label"):
+            return None
+
+        return {
+            "title": position,
+            "body": f"{person['label']} is the current officeholder for {position}.",
+            "source": "Wikidata",
+            "url": f"https://www.wikidata.org/wiki/{person_id}",
+            "topic": position,
+            "relevance": 100,
+            "wikidata_id": person_id,
+            "entity_description": person.get("description", ""),
+            "entity_label": person["label"],
+            "answer": f"The current {position} is {person['label']}.",
+            "intent": "current_officeholder",
+        }
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
+
+
 def research_question(question, topic=None):
     question = correct_question(question)
     topic = str(topic or extract_topic(question)).strip()
     intent = detect_intent(question)
+
+    # Resolve current officeholders from structured, live Wikidata statements.
+    current_officeholder = search_current_officeholder(question)
+    if current_officeholder:
+        return current_officeholder
 
     # Handle common capital-of-country questions directly rather than
     # allowing a broad search to select an unrelated result.
