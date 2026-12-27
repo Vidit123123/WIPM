@@ -244,6 +244,29 @@ def research_multiple(message):
 
 def get_response(message):
 
+    # Handle greetings and simple social messages deterministically.
+    # These should never be sent to the untrained neural model or web search.
+    small_talk = message.strip().casefold().strip(" .,!?:;")
+    small_talk_responses = {
+        "hi": "Hello! How can I help you?",
+        "hello": "Hello! How can I help you?",
+        "hey": "Hey! What would you like to explore?",
+        "thanks": "You're welcome!",
+        "thank you": "You're welcome!",
+        "bye": "Goodbye!",
+        "goodbye": "Goodbye!",
+        "good morning": "Good morning! How can I help you?",
+        "good afternoon": "Good afternoon! How can I help you?",
+        "good evening": "Good evening! How can I help you?",
+        "good night": "Good night!",
+        "how are you": "I'm functioning and ready to help.",
+        "who are you": "I'm WIPM, a personal AI assistant project.",
+        "what is your name": "My name is WIPM.",
+        "what can you do": "I can answer supported questions, use web research when enabled, and work with saved conversations and memories.",
+    }
+    if small_talk in small_talk_responses:
+        return small_talk_responses[small_talk]
+
     if (
         COMMON_SENSE_AVAILABLE
         and not SMALL_TALK.match(message.strip())
