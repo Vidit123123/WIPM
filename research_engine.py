@@ -1,6 +1,7 @@
 
 import html
 import re
+import unicodedata
 from urllib.parse import quote
 
 import requests
@@ -137,10 +138,30 @@ def detect_intent(question):
 # ============================================================
 
 def normalize(text):
-    text = text.lower()
+    """Normalize text for case-insensitive, punctuation-tolerant matching."""
+    text = unicodedata.normalize("NFKD", str(text).casefold())
+    text = "".join(
+        character for character in text
+        if not unicodedata.combining(character)
+    )
     text = re.sub(r"\([^)]*\)", " ", text)
-    text = re.sub(r"[^a-z0-9 ]", " ", text)
+    text = re.sub(r"[^a-z0-9]+", " ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def title_matches_topic(title, topic):
+    """Require the requested topic to match the article title, ignoring case."""
+    normalized_title = normalize(title)
+    normalized_topic = normalize(topic)
+
+    if not normalized_title or not normalized_topic:
+        return False
+
+    preferred = PREFERRED_ARTICLES.get(normalized_topic)
+    if preferred and normalized_title == normalize(preferred):
+        return True
+
+    return normalized_title == normalized_topic
 
 
 def score_article(title, topic):
@@ -248,10 +269,19 @@ def search_wikipedia(question):
         if not pages:
             return None
 
-        # Score every candidate instead of automatically
-        # trusting the first Wikipedia search result.
+        # Only fetch an article whose title matches the requested topic.
+        # Matching is case-insensitive: lower, UPPER, Title and MiXeD all work.
+        # This prevents silently returning a loosely related article.
+        exact_matches = [
+            page for page in pages
+            if title_matches_topic(page.get("title", ""), topic)
+        ]
+
+        if not exact_matches:
+            return None
+
         ranked = sorted(
-            pages,
+            exact_matches,
             key=lambda page: score_article(
                 page.get("title", ""),
                 topic
@@ -261,12 +291,7 @@ def search_wikipedia(question):
 
         chosen = ranked[0]
         title = chosen.get("title", "")
-
         relevance = score_article(title, topic)
-
-        # Reject weak matches.
-        if relevance < 20:
-            return None
 
         body = get_article(title)
 
