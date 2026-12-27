@@ -214,7 +214,7 @@ def research_multiple(message):
             answers.append(
                 f"ARTICLE: {result['title']}\n"
                 f"{result['answer']}\n"
-                f"SOURCE: {result['url']}"
+                "SOURCE: Wikipedia"
             )
         else:
             answers.append(
