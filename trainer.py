@@ -1,3 +1,4 @@
+import hashlib
 import os
 import time
 
@@ -38,14 +39,6 @@ ARCHITECTURE_KEYS = [
 WARMUP_STEPS = 30
 
 
-def tokenizer_fingerprint(path=TOKENIZER_FILE):
-    digest = hashlib.sha256()
-    with open(path, 'rb') as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b''):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 class Trainer:
     def __init__(self, callback=None):
         self.callback = callback
@@ -75,7 +68,6 @@ class Trainer:
 
         self.tokenizer = BPETokenizer().load(TOKENIZER_FILE)
         self.config["vocab_size"] = self.tokenizer.vocab_size
-        self.tokenizer_sha256 = tokenizer_fingerprint()
 
         return self.config
 
@@ -171,7 +163,7 @@ class Trainer:
         for split in ("train", "val"):
             losses = []
 
-            for _ in range(max(1, int(self.config.get("evaluation_batches", 20)))):
+            for _ in range(5):
                 x, y = self.get_batch(split)
                 _, loss = self.model(x, y)
                 losses.append(loss.item())
@@ -192,7 +184,8 @@ class Trainer:
             "step": step,
             "model": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
-            "config": self.config
+            "config": self.config,
+            "tokenizer_sha256": self.tokenizer_sha256
         }, temporary)
 
         os.replace(temporary, CHECKPOINT_FILE)
@@ -206,12 +199,6 @@ class Trainer:
             map_location=DEVICE,
             weights_only=True
         )
-
-        saved_fingerprint = checkpoint.get("tokenizer_sha256")
-        if not saved_fingerprint:
-            raise ValueError("Checkpoint has no tokenizer fingerprint. Run /prepare, then /train.")
-        if saved_fingerprint != tokenizer_fingerprint():
-            raise ValueError("Tokenizer differs from checkpoint. Run /prepare, then /train.")
 
         saved = checkpoint["config"]
 

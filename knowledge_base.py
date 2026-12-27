@@ -15,11 +15,12 @@ KNOWLEDGE_FILE = os.path.join(
     "knowledge_v87.db"
 )
 
-NATIVE_LIBRARY = os.path.join(
-    BASE_DIR,
-    "native",
-    "wipm_native.dll"
-)
+if os.name == "nt":
+    NATIVE_LIBRARY = os.path.join(BASE_DIR, "native", "wipm_native.dll")
+elif os.name == "posix" and hasattr(os, "uname") and os.uname().sysname == "Darwin":
+    NATIVE_LIBRARY = os.path.join(BASE_DIR, "native", "libwipm_native.dylib")
+else:
+    NATIVE_LIBRARY = os.path.join(BASE_DIR, "native", "libwipm_native.so")
 
 MINGW_RUNTIME = r"C:\msys64\ucrt64\bin"
 
@@ -45,7 +46,7 @@ class NativeEngine:
                 )
 
             # Allow Windows to find libwinpthread-1.dll.
-            if os.name == "nt" and os.path.isdir(MINGW_RUNTIME):
+            if os.name == 'nt' and os.path.isdir(MINGW_RUNTIME):
 
                 self._dll_directory = os.add_dll_directory(
                     MINGW_RUNTIME
