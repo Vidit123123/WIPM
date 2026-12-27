@@ -327,8 +327,8 @@ def get_article(title):
             "action": "query",
             "prop": "extracts",
             "explaintext": 1,
-            "exintro": 1,
-            "exchars": 5000,
+            "exintro": 0,
+            "exchars": 12000,
             "redirects": 1,
             "titles": title,
             "format": "json"
@@ -689,103 +689,108 @@ def shorten_answer(text, max_sentences=5, max_chars=1100):
 
 
 def search_related_wikipedia(topic, angle):
-    """Find a separate Wikipedia article related to the main subject."""
-    query = f"{topic} {angle}"
+    """Find several substantial, distinct Wikipedia articles about the subject."""
+    topic_words = set(normalize(topic).split())
+    if not topic_words:
+        return []
+
+    queries = (f"{topic} {angle}", topic, f"{angle} of {topic}")
+    candidates = {}
     try:
-        pages = get_wikipedia_results(query)
-        best = None
-        topic_words = set(normalize(topic).split())
+        for query in queries:
+            for page in get_wikipedia_results(query):
+                title = page.get("title", "").strip()
+                title_key = normalize(title)
+                title_words = set(title_key.split())
+                if not title or not (topic_words & title_words):
+                    continue
 
-        for page in pages:
-            title = page.get("title", "").strip()
-            title_key = normalize(title)
-            if not title:
+                if len(topic_words) > 1:
+                    overlap = len(topic_words & title_words) / len(topic_words)
+                    if overlap < 0.5:
+                        continue
+
+                score = relevance_score(topic, title, page.get("snippet", ""))
+                previous = candidates.get(title_key)
+                if previous is None or score > previous["relevance"]:
+                    candidates[title_key] = {"title": title, "relevance": score}
+
+        ranked = sorted(candidates.values(),
+                        key=lambda item: item["relevance"], reverse=True)
+        results = []
+        for item in ranked:
+            title = item["title"]
+            body = get_article(title)
+            body = html.unescape(re.sub(r"\s+", " ", body)).strip()
+            if len(body.split()) < 80:
                 continue
 
-            # The related article must clearly connect to the main topic.
-            if not topic_words.intersection(set(title_key.split())):
-                continue
-
-            body = re.sub(r"\\s+", " ", get_article(title)).strip()
-            body = html.unescape(body)
-            if len(body.split()) < 40:
-                continue
-
-            candidate = {
+            results.append({
                 "title": title,
                 "body": body,
                 "source": "Wikipedia",
                 "url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_")),
-                "topic": query,
-            }
-            score = relevance_score(topic, title, body)
-            if best is None or score > best["relevance"]:
-                candidate["relevance"] = score
-                best = candidate
-
-        return best
+                "topic": title,
+                "relevance": item["relevance"],
+            })
+            if len(results) >= 3:
+                break
+        return results
     except (requests.RequestException, ValueError, KeyError):
-        return None
+        return []
 
 
 def expand_research(topic, primary_result, minimum_words=3000):
-    """Collect distinct related articles when the primary source is too short."""
-    primary_body = primary_result.get("body", "")
-    combined_parts = [primary_body]
+    """Combine substantial, distinct related articles until the target is met."""
+    primary_body = primary_result.get("body", "").strip()
+    combined_parts = [primary_body] if primary_body else []
     word_count = len(primary_body.split())
 
     if word_count >= minimum_words:
         primary_result["research_expanded"] = False
         primary_result["research_word_count"] = word_count
+        primary_result["research_target_reached"] = True
         return primary_result
 
     angles = (
-        "process",
-        "stages",
-        "types",
-        "importance",
-        "applications",
-        "examples",
+        "process", "stages", "types", "importance", "applications",
+        "examples", "history", "biology", "chemical reactions", "ecology",
     )
     related_sources = []
     seen_titles = {normalize(primary_result.get("title", ""))}
 
     for angle in angles:
-        candidate = search_related_wikipedia(topic, angle)
-        if not candidate:
-            continue
+        for candidate in search_related_wikipedia(topic, angle):
+            title = candidate.get("title", "").strip()
+            title_key = normalize(title)
+            if not title_key or title_key in seen_titles:
+                continue
 
-        title_key = normalize(candidate.get("title", ""))
-        if not title_key or title_key in seen_titles:
-            continue
+            body = candidate.get("body", "").strip()
+            body_words = len(body.split())
+            if body_words < 80:
+                continue
 
-        body = candidate.get("body", "").strip()
-        body_words = len(body.split())
-        if body_words < 40:
-            continue
-
-        seen_titles.add(title_key)
-        combined_parts.append(body)
-        word_count += body_words
-        related_sources.append({
-            "title": candidate.get("title", ""),
-            "source": candidate.get("source", ""),
-            "url": candidate.get("url", ""),
-            "topic": f"{topic} {angle}",
-        })
-
+            seen_titles.add(title_key)
+            combined_parts.append(body)
+            word_count += body_words
+            related_sources.append({
+                "title": title,
+                "source": candidate.get("source", ""),
+                "url": candidate.get("url", ""),
+                "topic": title,
+            })
+            if word_count >= minimum_words:
+                break
         if word_count >= minimum_words:
             break
 
-    primary_result["body"] = "\\n\\n".join(combined_parts)
+    primary_result["body"] = "\n\n".join(combined_parts)
     primary_result["research_expanded"] = bool(related_sources)
     primary_result["research_word_count"] = word_count
-    if related_sources:
-        primary_result["expanded_topics"] = [
-            item["topic"] for item in related_sources
-        ]
-        primary_result["related_sources"] = related_sources
-
+    primary_result["research_target_reached"] = word_count >= minimum_words
+    primary_result["expanded_topics"] = [item["topic"] for item in related_sources]
+    primary_result["related_sources"] = related_sources
     return primary_result
 
 
