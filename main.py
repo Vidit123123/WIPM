@@ -18,6 +18,13 @@ except Exception as research_error:
     RESEARCH_AVAILABLE = False
     RESEARCH_ERROR = str(research_error)
 
+try:
+    from common_sense import answer as common_sense_answer
+    COMMON_SENSE_AVAILABLE = True
+except Exception as common_sense_error:
+    COMMON_SENSE_AVAILABLE = False
+    COMMON_SENSE_ERROR = str(common_sense_error)
+
 from tokenizer import chat_context_prompt
 
 APP_NAME = "WIPM"
@@ -231,6 +238,14 @@ def research_multiple(message):
 # ============================================================
 
 def get_response(message):
+
+    if (
+        COMMON_SENSE_AVAILABLE
+        and not SMALL_TALK.match(message.strip())
+    ):
+        common_sense_result = common_sense_answer(message)
+        if common_sense_result:
+            return common_sense_result
 
     use_web = (
         web_enabled
