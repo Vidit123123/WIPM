@@ -1,10 +1,9 @@
 # ============================================================
-# WIPM V-9.1
-# COMMAND LINE AI
-# Neural model (from scratch) + Memory + Optional web research
+# WIPM
+# WEB RESEARCH ASSISTANT
+# Multi-source research + Memory + Optional local Qwen assistant
 # ============================================================
 
-import os
 import re
 import traceback
 import sys
@@ -88,83 +87,6 @@ active_chat = db.active_conversation_id
 
 # Web research is always enabled when the research engine is available.
 web_enabled = True
-
-trainer = None
-trainer_error = None
-
-
-# ============================================================
-# NEURAL MODEL
-# ============================================================
-
-def training_callback(event, *values):
-
-    if event == "message":
-        print(paint("[WIPM] ", Colors.CYAN) + str(values[0]))
-
-    elif event == "progress":
-        step, total, train_loss, val_loss = values
-
-        print(
-            paint("[WIPM] ", Colors.CYAN)
-            + paint(f"step {step}/{total}", Colors.BOLD)
-            + f" | train loss {train_loss:.3f}"
-            + f" | validation loss {val_loss:.3f}"
-        )
-
-    elif event == "finished":
-        print(paint(f"[WIPM] Training finished at step {values[0]}.", Colors.GREEN))
-
-
-def get_trainer():
-    global trainer, trainer_error
-
-    if trainer is not None:
-        return trainer
-
-    if trainer_error:
-        return None
-
-    try:
-        from trainer import Trainer
-
-        trainer = Trainer(callback=training_callback)
-        return trainer
-
-    except Exception as error:
-        trainer_error = str(error)
-        print("[WIPM] Neural model unavailable:", error)
-        return None
-
-
-def generate_offline_response(question):
-
-    model_trainer = get_trainer()
-
-    if model_trainer is None:
-        return (
-            "The neural model is unavailable: "
-            + str(trainer_error)
-        )
-
-    try:
-        from tokenizer import chat_context_prompt
-        history = db.recent_messages(limit=10, conversation_id=active_chat)
-        memories = db.get_memories(limit=20)
-        prompt = chat_context_prompt(history, memories)
-
-        response = model_trainer.generate(
-            prompt,
-            max_new_tokens=120
-        )
-
-        return str(response).strip() or (
-            "I don't have an answer for that yet."
-        )
-
-    except Exception as error:
-        return "Neural model problem: " + str(error)
-
 
 # ============================================================
 # WEB RESEARCH (optional)
@@ -252,8 +174,7 @@ def research_multiple(message, topic_hint=None):
 
 def get_response(message):
 
-    # Handle greetings and simple social messages deterministically.
-    # These should never be sent to the untrained neural model or web search.
+    # Handle greetings and simple social messages without web requests.
     small_talk = message.strip().casefold().strip(" .,!?:;")
     small_talk_responses = {
         "hi": "Hello! How can I help you?",
@@ -291,12 +212,11 @@ def get_response(message):
 # TOOLS CONNECTED TO THE BRAIN
 # ============================================================
 
-NO_ANSWER = ("I couldn't answer that. Check that Ollama is running "
-             "(ollama serve) and a model is downloaded.")
+NO_ANSWER = "I could not find a reliable answer from available sources or the local assistant."
 
 
 def answer_with_tools(message):
-    """Try common sense, then web research, then the neural model."""
+    """Try local knowledge and documents, then web research and Qwen."""
 
     if re.match(r"^(?:please\s+)?(?:create|make|build)\b.*\b(?:app|application)\b",
                 message.strip(), re.IGNORECASE):
@@ -366,7 +286,7 @@ def answer_with_tools(message):
                 return assistant.ask(db, active_chat, message, result) or result
             return result
 
-        print("[WIPM] Research found nothing. Using the neural model.")
+        print("[WIPM] Research found nothing. Trying the local assistant.")
 
     return assistant.ask(db, active_chat, message) or NO_ANSWER
 
@@ -382,10 +302,7 @@ WIPM COMMANDS
 /calc a c b      Calculate a c b (example: /calc 12 + 5)
 /time            Show the current local date and time
 /version         Show WIPM version
-/prepare         Build training data from data/raw/
-/train [steps]   Train or resume the model (Ctrl+C saves)
-/status          Show data and model status
-/temp [0-1.5]    Show or set answer randomness
+/status          Show web research and local assistant status
 /web             Show web research status (always ON)
 /remember text   Save a memory
 /memory          Show saved memories
@@ -403,106 +320,17 @@ WIPM COMMANDS
 """
 
 
-def command_prepare():
-
-    try:
-        import prepare_data
-
-        prepare_data.prepare()
-
-        from trainer import CHECKPOINT_FILE
-        if os.path.exists(CHECKPOINT_FILE):
-            os.remove(CHECKPOINT_FILE)
-
-        if trainer is not None:
-            trainer.reset()
-
-        return "Data prepared. Old checkpoint invalidated. Type /train."
-
-    except Exception as error:
-        return "Prepare failed: " + str(error)
-
-
-def command_train(argument):
-
-    model_trainer = get_trainer()
-
-    if model_trainer is None:
-        return "Cannot train: " + str(trainer_error)
-
-    steps = None
-
-    if argument:
-
-        try:
-            steps = int(argument)
-        except ValueError:
-            return "Usage: /train [number of steps]"
-
-        if steps <= 0:
-            return "Steps must be a positive number."
-
-    try:
-        model_trainer.train(steps)
-        return "Training run complete. Try chatting now."
-
-    except Exception as error:
-        return "Training failed: " + str(error)
-
-
 def command_status():
-
+    lines = [
+        "Web research: " + ("available" if RESEARCH_AVAILABLE else "unavailable"),
+    ]
     try:
-        from trainer import CHECKPOINT_FILE, TRAIN_BIN, VAL_BIN
-
-        lines = [
-            "Training data: "
-            + ("ready" if os.path.exists(TRAIN_BIN)
-               and os.path.exists(VAL_BIN)
-               else "missing (type /prepare)"),
-            "Trained model: "
-            + ("found" if os.path.exists(CHECKPOINT_FILE)
-               else "not trained yet (type /train)"),
-            "Web research: "
-            + ("ON" if web_enabled else "OFF")
-            + ("" if RESEARCH_AVAILABLE
-               else " (research_engine.py not available)"),
-        ]
-
-        model_trainer = get_trainer()
-
-        if model_trainer is not None:
-            lines.append(
-                f"Answer randomness: {model_trainer.temperature}"
-            )
-
-        return "\n".join(lines)
-
-    except Exception as error:
-        return "Status unavailable: " + str(error)
-
-
-def command_temp(argument):
-
-    model_trainer = get_trainer()
-
-    if model_trainer is None:
-        return "The neural model is unavailable."
-
-    if not argument:
-        return f"Answer randomness is {model_trainer.temperature}."
-
-    try:
-        value = float(argument)
-    except ValueError:
-        return "Usage: /temp 0.4"
-
-    if not 0.0 <= value <= 1.5:
-        return "Choose a value between 0 and 1.5."
-
-    model_trainer.temperature = value
-
-    return f"Answer randomness set to {value}."
+        import model_manager
+        lines.append("Ollama: " + ("available" if model_manager.ollama_available() else "not running"))
+        lines.append("Local model: " + model_manager.selected_model())
+    except Exception:
+        lines.append("Local model manager: unavailable")
+    return "\n".join(lines)
 
 
 def command_memory():
@@ -621,17 +449,8 @@ def process_command(message):
             return "Web research is unavailable: " + RESEARCH_ERROR
         return "Web research is always ON."
 
-    if command == "/prepare":
-        return command_prepare()
-
-    if command == "/train":
-        return command_train(argument)
-
     if command == "/status":
         return command_status()
-
-    if command == "/temp":
-        return command_temp(argument)
 
     if command == "/remember":
 
@@ -688,7 +507,7 @@ def process_command(message):
 # ============================================================
 
 def brain_handler(understanding):
-    """Let brain.py solve arithmetic; send everything else to the tools."""
+    """Route recognised requests to WIPM research and local tools."""
 
     if understanding.expression:
         return None
@@ -713,7 +532,7 @@ def main():
     print(paint(banner.center(60), Colors.BOLD + Colors.CYAN))
     print(paint("=" * 60, Colors.MAGENTA))
 
-    print(paint("Neural model:", Colors.BLUE), "loads when you chat or train")
+    print(paint("Research engine:", Colors.BLUE), "ready when available")
     state_color = Colors.GREEN if RESEARCH_AVAILABLE else Colors.YELLOW
     web_state = "ALWAYS ON" if RESEARCH_AVAILABLE else "UNAVAILABLE"
     print(paint("Web research:", Colors.BLUE), paint(web_state, state_color))
