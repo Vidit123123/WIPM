@@ -456,7 +456,12 @@ def optimized_search_topic(question, topic=None):
         r"who is (?:the )?(?:current )?ceo of (.+)", text
     )
     if match:
-        return match.group(1).strip()
+        company = re.sub(
+            r"\\b(?:include|with|give|provide)\\b.*$",
+            "",
+            match.group(1)
+        ).strip()
+        return company or match.group(1).strip()
 
     if "quantum computing" in text:
         return "quantum computing recent research breakthroughs"
