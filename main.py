@@ -4,6 +4,7 @@
 # Multi-source research + Memory + Optional local Qwen assistant
 # ============================================================
 
+import os
 import re
 import traceback
 import sys
