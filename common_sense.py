@@ -142,6 +142,19 @@ def answer(question):
             "neither is automatically faster or easier in every situation."
         )
 
+    if re.search(r"\\bindia\\b", q) and re.search(r"\\b(nasa|space programme|space program)\\b", q):
+        return (
+            "India's space programme, led by ISRO, places strong emphasis on "
+            "practical national services such as communication, navigation, "
+            "weather and Earth-observation satellites, alongside planetary "
+            "missions and human-spaceflight development. NASA has a broader "
+            "mandate and substantially larger resources, with major programmes "
+            "in space science, aeronautics, Earth science, robotic exploration "
+            "and human spaceflight. Both develop launch systems, satellites and "
+            "planetary missions; they differ in scale, budgets, priorities and "
+            "institutional roles. This is a high-level comparison, not a ranking."
+        )
+
     if re.search(r"\binternet\b", q) and re.search(r"\b(work|works|working)\b", q):
         return (
             "The internet is a global network of interconnected networks. Devices "
