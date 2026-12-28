@@ -413,7 +413,7 @@ class WIPMApp(ctk.CTk):
         ).start()
 
     def answer_in_background(self, message, command):
-        # /train, /solve and /app are slow, so commands run here too.
+        # /solve and /app may take time, so commands run here too.
         try:
             if command:
                 self.events.put(("command", str(core.process_command(message))))
