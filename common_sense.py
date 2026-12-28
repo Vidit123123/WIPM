@@ -133,7 +133,7 @@ def answer(question):
             "one-at-a-time sequence."
         )
 
-    if re.search(r"\bc\+\+\b", q) and re.search(r"\bc\b", q) and re.search(r"\b(difference|compare)\b", q):
+    if re.search(r"\bc\s+(?:and\s+)?c\b", q) and re.search(r"\b(difference|compare)\b", q):
         return (
             "C is a procedural, general-purpose language with manual memory "
             "management. C++ grew from C but is a separate language with additional "
