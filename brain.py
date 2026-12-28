@@ -391,11 +391,18 @@ _OPERATORS: dict[type, Callable[..., int | float]] = {
     ast.Mod: operator.mod, ast.Pow: operator.pow,
     ast.UAdd: operator.pos, ast.USub: operator.neg,
 }
+_SAFE_FUNCS: dict[str, Callable[..., int | float]] = {
+    "abs": abs, "round": round, "sqrt": math.sqrt,
+    "sin": math.sin, "cos": math.cos, "tan": math.tan,
+    "log": math.log, "log10": math.log10, "exp": math.exp,
+    "floor": math.floor, "ceil": math.ceil, "factorial": math.factorial,
+}
+_SAFE_CONSTS: dict[str, float] = {"pi": math.pi, "e": math.e}
 _MAX_MAGNITUDE = 10**100
 
 
 def safe_calculate(expression: str) -> int | float:
-    """Evaluate arithmetic without ``eval``.
+    """Evaluate arithmetic and allowlisted math functions without ``eval``.
 
     Raises:
         ValueError: for unsupported syntax, huge values or invalid maths.
@@ -404,6 +411,8 @@ def safe_calculate(expression: str) -> int | float:
         match node:
             case ast.Constant(value=value) if type(value) in (int, float):
                 result = value
+            case ast.Name(id=name) if name in _SAFE_CONSTS:
+                result = _SAFE_CONSTS[name]
             case ast.UnaryOp(op=op, operand=operand) if type(op) in _OPERATORS:
                 result = _OPERATORS[type(op)](visit(operand))
             case ast.BinOp(left=left, op=op, right=right) if type(op) in _OPERATORS:
@@ -411,9 +420,16 @@ def safe_calculate(expression: str) -> int | float:
                 if isinstance(op, ast.Pow) and abs(b) > 1000:
                     raise ValueError("exponent is too large")
                 result = _OPERATORS[type(op)](a, b)
+            case ast.Call(func=ast.Name(id=name), args=args, keywords=[]) if name in _SAFE_FUNCS:
+                values = [visit(arg) for arg in args]
+                if name == "factorial" and values and (
+                    type(values[0]) is not int or not 0 <= values[0] <= 1000
+                ):
+                    raise ValueError("factorial requires integer 0..1000")
+                result = _SAFE_FUNCS[name](*values)
             case _:
                 raise ValueError("unsupported expression")
-        if isinstance(result, complex) or not abs(result) <= _MAX_MAGNITUDE:
+        if isinstance(result, complex) or not math.isfinite(result) or not abs(result) <= _MAX_MAGNITUDE:
             raise ValueError("result is out of range")
         return result
 
@@ -636,16 +652,22 @@ class Brain:
         facts: Iterable[str] = (),
         options: Sequence[Option] = (),
         criteria: Sequence[Criterion] = (),
+        context: object | None = None,
     ) -> BrainResult:
         """Run the full pipeline on one input.
 
         Invalid arguments raise TypeError or ValueError. Exceptions from
         handlers are reported as ``Status.ERROR``.
         """
+        if isinstance(facts, str):
+            raise TypeError("facts must be a collection of strings, not one string")
+        extra_facts = list(facts)
+        if context is not None and hasattr(context, "facts"):
+            extra_facts.extend(getattr(context, "facts"))
         understanding = understand_input(text)
         intent = detect_intent(understanding)
         subtasks = decompose(understanding)
-        reasoning = reason(understanding, facts, self.rules)
+        reasoning = reason(understanding, extra_facts, self.rules)
         decision = make_decision(options, criteria) if options else None
         plan = plan_response(understanding, intent, subtasks)
         status, answer = self._respond(understanding, intent, reasoning, decision, plan)

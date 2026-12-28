@@ -15,11 +15,16 @@ from brain import MAX_INPUT_CHARS, Brain, Intent, Status
 from database import Database
 import appbuilder
 import assistant
+import chitchat
+import Code_writer
 import coder
 import documents
 import followup
 import localcoder
 import officeholder
+import reasoning_engine
+import websearch
+import writter
 
 from topic_extractor import extract_topic
 
@@ -174,6 +179,11 @@ def research_multiple(message, topic_hint=None):
 # ============================================================
 
 def get_response(message):
+    named = re.search(r"my name is (\w+)", " ".join(db.get_memories()), re.I)
+    friendly = chitchat.reply(message, named.group(1) if named else "")
+    if friendly:
+        return friendly
+
 
     # Handle greetings and simple social messages without web requests.
     small_talk = message.strip().casefold().strip(" .,!?:;")
@@ -216,8 +226,21 @@ def get_response(message):
 NO_ANSWER = "I could not find a reliable answer from available sources or the local assistant."
 
 
+def web_answer(message, context_summary=""):
+    """Search several free sites; use Ollama only for coding explanations."""
+    summariser = None
+    if localcoder.is_coding(message) and assistant.EXPLAIN.search(message):
+        summariser = lambda source: assistant.ask_with_context(
+            db, active_chat, message, source, context_summary
+        )
+    return websearch.answer(message, summariser)
+
+
 def answer_with_tools(message):
     """Try local knowledge and documents, then web research and Qwen."""
+
+    if Code_writer.WANTS.match(message):
+        return Code_writer.write(message)
 
     if re.match(r"^(?:please\s+)?(?:create|make|build)\b.*\b(?:app|application)\b",
                 message.strip(), re.IGNORECASE):
@@ -229,11 +252,34 @@ def answer_with_tools(message):
     if localcoder.is_coding(message, previous):
         return localcoder.answer(message, previous)
 
-    # Questions about you are answered from saved notes, not the web.
-    if assistant.PERSONAL.search(message) and db.get_memories(limit=1):
-        reply = assistant.ask(db, active_chat, message)
-        if reply:
-            return reply
+    if writter.is_writing_request(message):
+        return writter.write(message)
+
+    # RCIE reasoning analysis with conversation context.
+    ctx = reasoning_engine.ConversationContext.from_messages(
+        db.recent_messages(10, active_chat)
+    )
+    analysis = reasoning_engine.analyze_query(message, context=ctx)
+    context_summary = ctx.brief()
+
+    if analysis.logic.contradictions:
+        return (
+            "I detected a contradiction in the statement:\n- "
+            + "\n- ".join(analysis.logic.contradictions)
+        )
+
+    if analysis.math and analysis.math.solved:
+        return analysis.math.answer
+
+    is_code_topic = analysis.domain is reasoning_engine.Domain.PROGRAMMING
+
+    # Questions about you are answered directly from saved notes (no Ollama call).
+    if assistant.PERSONAL.search(message):
+        memories = db.get_memories(limit=8)
+        if memories:
+            return "Here is what you asked me to remember:\n" + "\n".join(
+                f"- {m}" for m in memories
+            )
 
     # "Why is it important?" -> "Why is photosynthesis important?"
     message, topic, unclear = followup.resolve(
@@ -274,22 +320,33 @@ def answer_with_tools(message):
 
     if use_web:
 
+        found = web_answer(message, context_summary)
+        if found:
+            return found
+
         result = research_multiple(message, topic)
 
         if result == "I couldn't find a sufficiently relevant article.":
             # A small model invents names and facts, so never let it guess "who".
             if re.match(r"\s*(who|when|where)\b", message, re.IGNORECASE):
                 return "I couldn't find a reliable source for that, so I won't guess."
-            return assistant.ask(db, active_chat, message) or NO_ANSWER
+            if is_code_topic:
+                return assistant.ask_with_context(
+                    db, active_chat, message, reasoning_summary=context_summary) or NO_ANSWER
+            return NO_ANSWER
 
         if result:
-            if assistant.EXPLAIN.search(message):
-                return assistant.ask(db, active_chat, message, result) or result
+            if is_code_topic and assistant.EXPLAIN.search(message):
+                return assistant.ask_with_context(
+                    db, active_chat, message, result, context_summary) or result
             return result
 
-        print("[WIPM] Research found nothing. Trying the local assistant.")
+        print("[WIPM] Research found nothing.")
 
-    return assistant.ask(db, active_chat, message) or NO_ANSWER
+    if is_code_topic:
+        return assistant.ask_with_context(
+            db, active_chat, message, reasoning_summary=context_summary) or NO_ANSWER
+    return NO_ANSWER
 
 
 # ============================================================
@@ -312,7 +369,9 @@ WIPM COMMANDS
 /docs            List learned documents
 /unlearn name    Remove a learned document
 /app name: a, b  Build a desktop app that stores records
+/run task        Code (add --test f(2) == 4 or --output text)
 /solve examples  Write a function, e.g. /solve 1 -> 2, 3 -> 6
+/write prompt    Write an essay, passage, or application (no AI API)
 /new             Start a new conversation
 /chats           List conversations
 /history         Show the current conversation
@@ -396,7 +455,6 @@ def command_history():
 
 def process_command(message):
 
-    global web_enabled
 
     text = message.strip()
     lower = text.lower()
@@ -446,6 +504,8 @@ def process_command(message):
         return f"{APP_NAME} version {VERSION}"
 
     if command == "/web":
+        if argument:
+            return web_answer(argument) or "No results. Check your internet connection."
         if not RESEARCH_AVAILABLE:
             return "Web research is unavailable: " + RESEARCH_ERROR
         return "Web research is always ON."
@@ -473,8 +533,14 @@ def process_command(message):
         return appbuilder.build(argument)
 
 
+    if command == "/run":
+        return Code_writer.write(argument)
+
     if command == "/solve":
         return coder.solve(argument)
+
+    if command == "/write":
+        return writter.write(argument)
 
     if command == "/learn":
         return documents.learn(argument) if argument else "Usage: /learn path/to/file.txt"
