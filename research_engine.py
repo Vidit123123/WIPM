@@ -428,13 +428,57 @@ WIKISOURCE_API = "https://en.wikisource.org/w/api.php"
 DBPEDIA_LOOKUP_API = "https://lookup.dbpedia.org/api/search"
 
 
+SEARCH_STOPWORDS = {
+    "a", "an", "the", "of", "for", "to", "in", "on", "at", "by", "with",
+    "is", "are", "was", "were", "what", "who", "when", "where", "why",
+    "how", "does", "do", "did", "can", "could", "would", "should",
+    "please", "tell", "me", "about", "explain", "describe", "define",
+    "latest", "recent", "current", "new", "newest", "stable", "version",
+    "versions", "include", "including", "source", "sources", "article",
+    "articles", "find", "three", "independent", "compare", "comparison",
+    "difference", "between", "developments", "development", "programme",
+    "program", "programmes", "programs", "explain"
+}
+
+
+def optimized_search_topic(question, topic=None):
+    """Turn natural-language questions into focused search queries."""
+    text = normalize(question)
+
+    # Version questions must search for the language's official release,
+    # not generic pages containing words such as "latest" or "sources".
+    if re.search(r"\bpython\b", text) and re.search(
+        r"\b(latest|newest|current|stable)\b", text
+    ) and re.search(r"\b(version|release)\b", text):
+        return "Python programming language latest stable release"
+
+    match = re.search(
+        r"who is (?:the )?(?:current )?ceo of (.+)", text
+    )
+    if match:
+        return match.group(1).strip()
+
+    if "quantum computing" in text:
+        return "quantum computing recent research breakthroughs"
+
+    if "black hole" in text and re.search(r"\b(form|formation|formed)\b", text):
+        return "black hole formation"
+
+    cleaned = normalize(topic or extract_topic(question))
+    words = [word for word in cleaned.split() if word not in SEARCH_STOPWORDS]
+    return " ".join(words) or cleaned
+
+
 def relevance_score(topic, title, body=""):
-    """Score topical overlap while tolerating useful related-page titles."""
+    """Score meaningful topical overlap, ignoring generic question wording."""
     query_text = normalize(topic)
     title_text = normalize(title)
     body_text = normalize(body)
 
-    query_words = set(query_text.split())
+    query_words = {
+        word for word in query_text.split()
+        if word not in SEARCH_STOPWORDS
+    }
     title_words = set(title_text.split())
     body_words = set(body_text.split())
 
@@ -640,8 +684,8 @@ def search_duckduckgo_source(topic):
 
 
 def select_best_source(question, topic=None):
-    """Search six providers using the supplied cleaned topic."""
-    topic = str(topic or extract_topic(question) or question).strip()
+    """Search providers using a focused topic and reject weak matches."""
+    topic = optimized_search_topic(question, topic)
     searches = (
         lambda: search_duckduckgo_source(topic),
         lambda: search_wikipedia(question, topic),
@@ -671,7 +715,7 @@ def select_best_source(question, topic=None):
         )
         body = normalize(result.get("body", ""))
         title_text = normalize(result.get("title", ""))
-        if len(body) < 60 or result["relevance"] < 35:
+        if len(body) < 60 or result["relevance"] < 48:
             continue
 
         # Definition questions require an exact subject title or an opening
@@ -1195,12 +1239,50 @@ DEFINITION_TOPIC_ALIASES = {
 }
 
 
+def search_latest_python_release():
+    """Read the latest stable Python 3.x release from Python.org itself."""
+    try:
+        response = SESSION.get("https://www.python.org/downloads/", timeout=20)
+        response.raise_for_status()
+        page_text = BeautifulSoup(response.text, "html.parser").get_text(" ", strip=True)
+        versions = re.findall(r"\bPython\s+(3\.\d+\.\d+)\b", page_text)
+        if not versions:
+            return None
+
+        version = max(
+            versions,
+            key=lambda value: tuple(int(part) for part in value.split("."))
+        )
+        return {
+            "title": f"Python {version}",
+            "body": f"Python.org lists Python {version} as its latest stable Python 3 release.",
+            "source": "Python.org",
+            "url": "https://www.python.org/downloads/",
+            "topic": "Python latest stable release",
+            "relevance": 100,
+            "answer": f"According to the official Python.org downloads page, the latest stable Python 3 release listed is Python {version}.",
+            "intent": "current_version",
+        }
+    except (requests.RequestException, ValueError):
+        return None
+
+
 def research_question(question, topic=None):
     question = correct_question(question)
     topic = str(topic or extract_topic(question)).strip()
     intent = detect_intent(question)
     normalized_topic = normalize(topic)
     topic = DEFINITION_TOPIC_ALIASES.get(normalized_topic, topic)
+
+    # Prefer the authoritative release page for Python version questions.
+    if (
+        re.search(r"\bpython\b", normalize(question))
+        and re.search(r"\b(latest|newest|current|stable)\b", normalize(question))
+        and re.search(r"\b(version|release)\b", normalize(question))
+    ):
+        release = search_latest_python_release()
+        if release:
+            return release
 
     detailed_request = bool(re.search(
         r"\b(in detail|in depth|detailed|more detail|more details|"
