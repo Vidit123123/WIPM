@@ -61,7 +61,7 @@ def answer(question):
 
     if re.search(r"\bwater\b", q) and re.search(
         r"\b(freez\w*|ice)\b", q
-    ):
+    ) and not re.search(r"\b(float|floats|floating)\b", q):
         return FACTS["water freezing"]
 
     if re.search(r"\bwater\b", q) and re.search(
