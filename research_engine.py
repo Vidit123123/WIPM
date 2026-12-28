@@ -457,7 +457,7 @@ def optimized_search_topic(question, topic=None):
     )
     if match:
         company = re.sub(
-            r"\\b(?:include|with|give|provide)\\b.*$",
+            r"\b(?:include|with|give|provide)\b.*$",
             "",
             match.group(1)
         ).strip()
