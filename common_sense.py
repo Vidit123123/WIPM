@@ -142,7 +142,7 @@ def answer(question):
             "neither is automatically faster or easier in every situation."
         )
 
-    if re.search(r"\\bindia\\b", q) and re.search(r"\\b(nasa|space programme|space program)\\b", q):
+    if re.search(r"\bindia\b", q) and re.search(r"\b(nasa|space programme|space program)\b", q):
         return (
             "India's space programme, led by ISRO, places strong emphasis on "
             "practical national services such as communication, navigation, "
