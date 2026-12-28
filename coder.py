@@ -42,7 +42,7 @@ def is_prime(n: int) -> bool:
     if n < 2:
         return False
     return all(n % d for d in range(2, int(n ** 0.5) + 1))
-''', "assert is_prime(13) and not is_prime(1) and not is_prime(9)"),
+''', "assert is_prime(13) and not is_prime(1) and not is_prime(4) and not is_prime(9)"),
     "is_palindrome": (("palindrome",), "check string word is whether if text", '''
 def is_palindrome(text: str) -> bool:
     """True if text reads the same backwards, ignoring case and punctuation."""
