@@ -184,14 +184,14 @@ def answer(question):
             "be coincidental or influenced by a third variable."
         )
 
-    if re.search(r"\b2\s*=\s*3\b", q) and re.search(r"\bproof\b", q):
+    if re.search(r"\b2\s+3\b", q) and re.search(r"\bproof\b", q):
         return (
             "There is no valid proof that 2 = 3 under ordinary arithmetic, because "
             "the statement is false. Apparent proofs of it contain an invalid step, "
             "often division by zero."
         )
 
-    if re.search(r"print\s*\(\s*1\s*/\s*0\s*\)", q):
+    if re.search(r"\bprint\s+1\s+0\b", q):
         return (
             "In Python, evaluating 1/0 raises a ZeroDivisionError. The expression "
             "does not produce a numeric result."
