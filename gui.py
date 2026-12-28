@@ -209,7 +209,7 @@ class WIPMApp(ctk.CTk):
             font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=22, pady=(20, 12))
         try:
             profile = hardware_analyzer.detect_hardware()
-        except Exception as error:
+        except Exception:
             profile = {}
         lines = [
             "RAM: " + str(profile.get("ram_total_gb", "Unknown")) + " GB total; available: " + str(profile.get("ram_available_gb", "Unknown")) + " GB",

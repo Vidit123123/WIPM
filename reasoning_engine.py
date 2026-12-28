@@ -440,11 +440,65 @@ def _format_num(value: int | float) -> str:
     return str(value)
 
 
+def solve_word_problem(text: str) -> MathResult | None:
+    """Solve common everyday math word problems deterministically."""
+    lower = text.strip().rstrip("?. ").lower()
+
+    # 1. Percentage: "what is 15% of 200" / "20 percent of 80"
+    pct = re.search(r"(-?\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(-?\d+(?:\.\d+)?)", lower)
+    if pct:
+        p, base = float(pct.group(1)), float(pct.group(2))
+        val = (p / 100.0) * base
+        return MathResult(True, text, f"{p:g}% of {base:g} = {_format_num(round(val, 10))}", "word_problem")
+
+    # 2. Simple interest: "simple interest on 1000 at 5% for 2 years"
+    si = re.search(
+        r"simple\s+interest\s+(?:on|for)\s+(?:rs\.?|\$|₹)?\s*(\d+(?:\.\d+)?)"
+        r".*?(\d+(?:\.\d+)?)\s*(?:%|percent).*?(\d+(?:\.\d+)?)\s*years?",
+        lower,
+    )
+    if si:
+        principal, rate, years = float(si.group(1)), float(si.group(2)), float(si.group(3))
+        interest = principal * rate * years / 100.0
+        total = principal + interest
+        return MathResult(
+            True, text,
+            f"Simple interest = {_format_num(round(interest, 4))} (total amount = {_format_num(round(total, 4))})",
+            "word_problem",
+        )
+
+    # 3. Distance / speed / time
+    dist = re.search(r"distance.*?speed\s+(?:is\s+)?(\d+(?:\.\d+)?).*?time\s+(?:is\s+)?(\d+(?:\.\d+)?)", lower)
+    if dist:
+        speed, t = float(dist.group(1)), float(dist.group(2))
+        return MathResult(True, text, f"Distance = {_format_num(round(speed * t, 6))} (speed × time)", "word_problem")
+
+    spd = re.search(r"speed.*?distance\s+(?:is\s+)?(\d+(?:\.\d+)?).*?time\s+(?:is\s+)?(\d+(?:\.\d+)?)", lower)
+    if spd:
+        d, t = float(spd.group(1)), float(spd.group(2))
+        if t == 0:
+            return MathResult(False, text, "", "word_problem", error="time cannot be zero")
+        return MathResult(True, text, f"Speed = {_format_num(round(d / t, 6))} (distance ÷ time)", "word_problem")
+
+    # 4. Average / mean: "average of 10, 20, 30"
+    avg = re.search(r"(?:average|mean)\s+of\s+([\d.,\s\-]+)$", lower)
+    if avg:
+        nums = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", avg.group(1))]
+        if nums:
+            return MathResult(True, text, f"Average = {_format_num(round(sum(nums) / len(nums), 10))}", "word_problem")
+
+    return None
+
+
 def solve_math(text: str) -> MathResult | None:
-    """Attempt arithmetic or symbolic solving; return None if not a math query."""
+    """Attempt word-problem, arithmetic, or symbolic solving; return None if not math."""
     stripped = text.strip().rstrip("?. ")
     if not stripped:
         return None
+
+    word_res = solve_word_problem(stripped)
+    if word_res is not None:
+        return word_res
 
     # 1. Derivative request: "derivative of x^2 + 3*x"
     deriv = re.match(

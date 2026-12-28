@@ -6,10 +6,12 @@ from pathlib import Path
 
 from flask import Flask, Response, abort, jsonify, request, send_file
 
+import Code_writer
 import hardware_analyzer
 import localcoder
 import main as core
 import model_manager
+import writter
 
 app = Flask(__name__)
 busy = threading.Lock()  # one job at a time: WIPM has one active chat
@@ -100,7 +102,14 @@ def send():
         if not (old and core.db.edit_last_user_message(old, message, chat)):
             core.db.save_message("user", message, chat)
         localcoder.listener.send = lambda token: emit({"token": token})
-        answer = str(core.get_response(message))
+        if data.get("code"):  # "Code" switch: write, test, repair
+            answer = Code_writer.write(message, lambda t: emit({"token": t}))
+        elif data.get("write"):  # "Write" switch: independent writer (no AI API)
+            answer = writter.write(message)
+        elif data.get("web"):  # "Web" switch: go straight to the search
+            answer = core.web_answer(message) or "No web results found."
+        else:
+            answer = str(core.get_response(message))
         core.db.save_message("assistant", answer, chat)
         emit({"done": answer})
 

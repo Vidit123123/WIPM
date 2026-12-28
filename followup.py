@@ -6,6 +6,8 @@ and still there after a restart.
 
 import re
 
+import chitchat
+
 from topic_extractor import extract_topic
 
 # "this" and "that" only count at the end: "why is that?", not "a tool that ..."
@@ -52,6 +54,7 @@ def previous_person(messages):
 
 
 def previous_topic(messages):
+    messages = [m for m in messages if not chitchat.reply(m[1])]
     """Topic of the latest earlier question that named its subject."""
     for role, content, *_ in reversed(messages):
         text = content.strip()

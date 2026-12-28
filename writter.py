@@ -26,7 +26,7 @@ _WRITING_REQUEST = re.compile(
     r"^\s*(?:please\s+|can you\s+|could you\s+)?"
     r"(?:write|draft|compose|prepare|give me)\s+"
     r"(?:a|an|some|short|long|brief|formal|informal|simple|good|\d+\s+words?|\s)*"
-    r"\b(?:paragraph|passage|essay|application|letter|email|mail|notice|composition)\b",
+    r"\b(?:paragraph|passage|essay|application|letter|email|mail|notice|speech|composition)\b",
     re.IGNORECASE,
 )
 
@@ -226,13 +226,69 @@ def _fetch_web_fallback(topic: str) -> list[str]:
 # Formal application / letter composer (offline template, zero APIs)
 # --------------------------------------------------------------------------
 
+def _target_words(prompt: str) -> int | None:
+    """Extract requested word count like 'in 120 words', if given."""
+    match = re.search(r"\b(?:in|about|around|under)?\s*(\d{2,4})\s+words?\b", prompt, re.I)
+    if not match:
+        return None
+    count = int(match.group(1))
+    return max(40, min(600, count))
+
+
+def _trim_to_words(sentences: list[str], target: int | None) -> list[str]:
+    if not target or not sentences:
+        return sentences
+    kept: list[str] = []
+    total = 0
+    for sent in sentences:
+        w = len(sent.split())
+        if kept and total + w > target + 20:
+            break
+        kept.append(sent)
+        total += w
+        if total >= target:
+            break
+    return kept or sentences[:1]
+
+
 def _write_application(prompt: str) -> str:
     lower = prompt.lower()
-    # Recipient
+
+    # Notice template
+    if re.search(r"\bnotice\b", lower):
+        topic = extract_topic(prompt) or "upcoming event"
+        return (
+            "[SCHOOL / ORGANIZATION NAME]\n"
+            "NOTICE\n"
+            "[Date]\n\n"
+            f"Subject: {topic.title()}\n\n"
+            f"This is to inform all students/members about {topic}. "
+            "Everyone concerned is requested to take note of the schedule and participate on time.\n\n"
+            "For further details, please contact the undersigned.\n\n"
+            "[Your Name]\n"
+            "[Designation]"
+        )
+
+    # Email template
+    if re.search(r"\b(?:email|mail)\b", lower):
+        topic = extract_topic(prompt) or "follow-up"
+        return (
+            f"Subject: {topic.title()}\n\n"
+            "Dear [Recipient Name],\n\n"
+            f"I hope you are doing well. I am writing regarding {topic}. "
+            "I would appreciate it if you could review this and let me know your thoughts or next steps at your convenience.\n\n"
+            "Please feel free to reach out if you need any additional information.\n\n"
+            "Best regards,\n"
+            "[Your Name]"
+        )
+
+    # Recipient for formal letters / applications
     if re.search(r"\b(?:manager|hr|boss|company|office|employer)\b", lower):
         recipient = "The Manager\n[Company Name]\n[Company Address]"
     elif re.search(r"\b(?:teacher|class teacher)\b", lower):
         recipient = "The Class Teacher\n[School Name]\n[School Address]"
+    elif re.search(r"\b(?:editor|newspaper)\b", lower):
+        recipient = "The Editor\n[Newspaper Name]\n[City]"
     else:
         recipient = "The Principal\n[School Name]\n[School Address]"
 
@@ -244,7 +300,16 @@ def _write_application(prompt: str) -> str:
     duration = f"{dur_match.group(1)} {dur_match.group(2)}" if dur_match else "two days"
 
     # Subject & reason
-    if "sick" in lower or "fever" in lower or "ill" in lower or "health" in lower or "medical" in lower:
+    if "complaint" in lower:
+        issue = extract_topic(prompt) or "an ongoing issue"
+        subject = f"Complaint Regarding {issue.title()}"
+        body = (
+            f"I am writing to formally bring to your attention a problem concerning {issue}. "
+            "Despite earlier attempts to resolve this matter, the issue continues to cause inconvenience.\n\n"
+            "I kindly request you to look into this promptly and take the necessary corrective action. "
+            "I would appreciate a response confirming how this will be addressed."
+        )
+    elif "sick" in lower or "fever" in lower or "ill" in lower or "health" in lower or "medical" in lower:
         subject = f"Application for {duration.title()} Sick Leave"
         body = (
             f"I am writing to inform you that I am unwell and have been advised to take rest. "
@@ -313,7 +378,10 @@ def write_essay(prompt: str, short: bool = False) -> str:
     sentences = list(wiki_info.get("sentences") or [])
     if not sentences:
         sentences = _fetch_web_fallback(topic)
-    sentences = _dedupe_sentences(sentences, limit=4 if short else 8)
+    target = _target_words(prompt)
+    is_speech = bool(re.search(r"\bspeech\b", prompt, re.I))
+    sentences = _dedupe_sentences(sentences, limit=4 if short else 10)
+    sentences = _trim_to_words(sentences, target)
 
     if not dict_info and not sentences:
         return (
@@ -321,8 +389,12 @@ def write_essay(prompt: str, short: bool = False) -> str:
             "to write a reliable essay right now. Check your internet connection or try a simpler topic."
         )
 
-    title = wiki_info.get("title") or topic.title()
+    display_topic = topic.strip()
+    title = display_topic.title() if len(display_topic.split()) <= 5 else (wiki_info.get("title") or display_topic.title())
     parts: list[str] = []
+
+    if is_speech:
+        parts.append(f"Good morning everyone. Today, I would like to share a few words about {display_topic}.")
 
     # 1. Introduction (combining dictionary meaning + opening fact)
     intro_bits: list[str] = []
@@ -335,26 +407,32 @@ def write_essay(prompt: str, short: bool = False) -> str:
     if intro_bits:
         parts.append(" ".join(intro_bits))
 
-    # 2. Body paragraphs (for essays / longer passages)
+    # 2. Body paragraphs with smooth transitions
     remaining = sentences[1:]
     if not short and remaining:
         mid = max(1, (len(remaining) + 1) // 2)
-        body1 = " ".join(remaining[:mid])
-        parts.append(body1)
+        parts.append("Furthermore, " + remaining[0][0].lower() + remaining[0][1:] if remaining[0][:1].isupper() and not remaining[0].startswith(("I ", "NASA", "ISRO")) else remaining[0])
+        if mid > 1:
+            parts[-1] += " " + " ".join(remaining[1:mid])
         if remaining[mid:]:
-            body2 = " ".join(remaining[mid:])
-            parts.append(body2)
+            first_next = remaining[mid]
+            lead = "In addition, " + first_next[0].lower() + first_next[1:] if first_next[:1].isupper() and not first_next.startswith(("I ", "NASA", "ISRO")) else first_next
+            tail = " ".join(remaining[mid + 1:])
+            parts.append((lead + " " + tail).strip())
     elif short and remaining:
         parts.append(" ".join(remaining[:2]))
 
-    # 3. Vocabulary note / conclusion
+    # 3. Vocabulary note / conclusion using natural topic phrase (e.g. "plants", not "plant")
     closing_bits: list[str] = []
     if dict_info and dict_info.get("synonyms") and not short:
         syns = ", ".join(dict_info["synonyms"][:4])
         closing_bits.append(f"Related terms often associated with this subject include {syns}.")
-    closing_bits.append(
-        f"In conclusion, understanding {title.lower()} helps us appreciate its role and significance in the world around us."
-    )
+    if is_speech:
+        closing_bits.append(f"In conclusion, understanding {display_topic.lower()} helps us make more informed choices. Thank you for listening.")
+    else:
+        closing_bits.append(
+            f"In conclusion, learning more about {display_topic.lower()} helps us understand its role and importance in the world around us."
+        )
     parts.append(" ".join(closing_bits))
 
     sources: list[str] = []

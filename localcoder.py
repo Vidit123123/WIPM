@@ -115,8 +115,10 @@ def answer(message: str, previous: str = "") -> str:
     if match := _FILE.match(text):
         return _file_request(match)
     if "```" in previous and _CHANGE.match(text):
-        return ask_model(f"Earlier answer:\n{previous[-2500:]}\n\nRequest: {text}")
+        import Code_writer
+        return Code_writer.write(text, previous=previous)
     ready = coder.write_code(text)
     if ready.startswith("Here is"):
         return ready.replace("\n\n", "\n\n```python\n", 1) + "\n```"
-    return ask_model(text)
+    import Code_writer
+    return Code_writer.write(text)

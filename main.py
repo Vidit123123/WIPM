@@ -370,6 +370,7 @@ WIPM COMMANDS
 /unlearn name    Remove a learned document
 /app name: a, b  Build a desktop app that stores records
 /run task        Code (add --test f(2) == 4 or --output text)
+/review file.py  Static code analysis on a local Python file
 /solve examples  Write a function, e.g. /solve 1 -> 2, 3 -> 6
 /write prompt    Write an essay, passage, or application (no AI API)
 /new             Start a new conversation
@@ -535,6 +536,28 @@ def process_command(message):
 
     if command == "/run":
         return Code_writer.write(argument)
+
+    if command == "/review":
+        if not argument:
+            return "Usage: /review path/to/file.py"
+        import code_intelligence
+        path = os.path.expanduser(argument.strip("\"'"))
+        try:
+            with open(path, encoding="utf-8") as handle:
+                source = handle.read(100_001)
+        except (OSError, UnicodeDecodeError) as error:
+            return f"Could not read file: {error}"
+        if len(source) > 100_000:
+            return "File is too large to review (limit: 100 KB)."
+        report = code_intelligence.analyze_code(source)
+        header = (
+            f"Static review of {os.path.basename(path)}: "
+            f"{'OK (no critical errors)' if report.ok else 'ISSUES FOUND'}\n"
+            f"Functions: {', '.join(report.functions) or 'none'} | "
+            f"Classes: {', '.join(report.classes) or 'none'}"
+        )
+        details = code_intelligence.format_static_issues(report, max_items=15)
+        return f"{header}\n{details}" if details else f"{header}\nNo issues detected."
 
     if command == "/solve":
         return coder.solve(argument)

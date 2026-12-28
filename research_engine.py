@@ -1212,7 +1212,6 @@ def search_company_leadership(question):
 
         names = [person["label"] for person in people]
         if relation == "founder":
-            role = "founder" if len(names) == 1 else "founders"
             answer = f"{company['label']} was founded by " + ", ".join(names) + "."
             title = f"Founders of {company['label']}"
         else:
