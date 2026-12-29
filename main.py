@@ -95,6 +95,9 @@ active_chat = db.active_conversation_id
 # Web research is always enabled when the research engine is available.
 web_enabled = True
 
+# GUI progress callback; progress updates are transient and never saved to chat.
+progress_callback = lambda text: None
+
 # ============================================================
 # WEB RESEARCH (optional)
 # ============================================================
@@ -255,7 +258,7 @@ def answer_with_tools(message):
     """Try local knowledge and documents, then web research and Qwen."""
 
     if Code_writer.WANTS.match(message):
-        return Code_writer.write(message)
+        return Code_writer.write(message, progress=progress_callback)
 
     if re.match(r"^(?:please\s+)?(?:create|make|build)\b.*\b(?:app|application)\b",
                 message.strip(), re.IGNORECASE):
@@ -550,7 +553,7 @@ def process_command(message):
 
 
     if command == "/run":
-        return Code_writer.write(argument)
+        return Code_writer.write(argument, progress=progress_callback)
 
     if command == "/review":
         if not argument:
