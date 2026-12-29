@@ -405,6 +405,7 @@ class WIPMApp(ctk.CTk):
             self.load_chat()
 
         self.busy = True
+        core.progress_callback = lambda value: self.events.put(("progress", value))
         self.send_button.configure(state="disabled")
         self.set_status("Working…" if command else "WIPM is thinking…")
         self.thinking = self.add_message("WIPM", "Thinking…", "system")
@@ -426,6 +427,10 @@ class WIPMApp(ctk.CTk):
         try:
             while True:
                 event, result = self.events.get_nowait()
+                if event == "progress":
+                    self.set_status(result)
+                    continue
+
                 if self.thinking is not None:
                     self.thinking.destroy()
                     self.thinking = None
@@ -440,6 +445,7 @@ class WIPMApp(ctk.CTk):
 
                 self.busy = False
                 self.send_button.configure(state="normal")
+                core.progress_callback = lambda value: None
                 self.set_status(self.status_text())
                 self.refresh_chat_list()
                 self.input.focus()
