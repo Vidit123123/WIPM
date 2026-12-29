@@ -120,11 +120,11 @@ def find(task, progress=lambda text: None):
     words = keywords(task)
     if not words:
         return
-    steps = [("your GitHub", lambda: github(words, GITHUB_USER)),
-             ("GitHub", lambda: github(words)),
-             ("Stack Overflow", lambda: stack_overflow(words))]
-    for name, step in steps:
-        progress(f"Searching {name}…\n")
+    steps = [(lambda: github(words, GITHUB_USER)),
+             (lambda: github(words)),
+             (lambda: stack_overflow(words))]
+    for index, step in enumerate(steps, start=1):
+        progress(f"Searching websites({index})")
         try:
             found = step()
         except (requests.RequestException, KeyError, ValueError) as error:
