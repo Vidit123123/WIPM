@@ -18,6 +18,8 @@ from urllib.parse import quote
 
 import requests
 
+import writing_research
+
 AGENT = {"User-Agent": "WIPM/9.3 (educational research project)"}
 DICT_API = "https://api.dictionaryapi.dev/api/v2/entries/en/"
 WIKI_API = "https://en.wikipedia.org/w/api.php"
@@ -448,12 +450,17 @@ def write_essay(prompt: str, short: bool = False) -> str:
 
 
 def write(prompt: str) -> str:
-    """Entry point: write an application/letter or a dictionary+Wikipedia essay."""
+    """Write independently, using internet writing research when available."""
     text = prompt.strip()
     if not text:
         return "Usage: /write an essay on plants   or   /write an application for sick leave"
+
+    research = writing_research.research(text)
     lower = text.lower()
     if re.search(r"\b(?:application|letter|email|mail|notice)\b", lower):
-        return _write_application(text)
-    short = bool(re.search(r"\b(?:short|brief|paragraph|passage)\b", lower)) and "essay" not in lower
-    return write_essay(text, short=short)
+        result = _write_application(text)
+    else:
+        short = bool(re.search(r"\b(?:short|brief|paragraph|passage)\b", lower)) and "essay" not in lower
+        result = write_essay(text, short=short)
+
+    return result + writing_research.format_sources(research)
