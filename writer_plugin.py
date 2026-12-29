@@ -18,6 +18,8 @@ from pathlib import Path
 
 import requests
 
+import writing_research
+
 KEY_FILE = Path.home() / ".wipm_groq_key"
 MODEL = os.environ.get("WIPM_WRITE_MODEL", "openai/gpt-oss-120b")
 API_URL = os.environ.get(
@@ -132,6 +134,18 @@ def write(prompt: str, plugin: str | None = None) -> str:
         available = ", ".join(list_plugins()) or "none"
         return f"Writing plugin '{chosen}' is not registered. Available: {available}"
     try:
-        return fn(text, SYSTEM_PROMPT)
+        research = writing_research.research(text)
+        if research.get("context"):
+            enriched_prompt = (
+                f"USER'S WRITING REQUEST:\n{text}\n\n"
+                f"INTERNET RESEARCH FOR THIS REQUEST:\n{research['context']}\n\n"
+                "Write the requested piece using relevant research and suitable "
+                "format guidance. Keep the wording original and do not reproduce "
+                "source passages. Add a short Sources section with the supplied "
+                "source URLs when they were useful."
+            )
+        else:
+            enriched_prompt = text
+        return fn(enriched_prompt, SYSTEM_PROMPT)
     except (requests.RequestException, KeyError, IndexError, TypeError, ValueError, OSError) as error:
         return f"The writing plugin ({chosen}) failed: {error}"
