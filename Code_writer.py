@@ -186,6 +186,7 @@ def write(task, progress=lambda text: None, previous=""):
             if status != "failed" and (status == "tested" or not checks):
                 warnings = code_intelligence.format_static_issues(checked["static"])
                 return report(code, status, detail, source, warnings if status != "syntax" else "")
+    progress("Can't find data switching to coding model")
     if not key():
         return ("I found nothing that passed. Try simpler words, or add a Groq key."
                 if checks else "I found nothing relevant. Try simpler words, or add a Groq key.")
@@ -209,7 +210,6 @@ def write(task, progress=lambda text: None, previous=""):
     detail = ""
     try:
         for attempt in range(1, 4):
-            progress(f"Attempt {attempt}: writing…\n")
             code = ask_online(messages)
             checked = coderunner.verify_detailed(code, checks, progress=progress)
             status, detail = checked["status"], checked["detail"]
