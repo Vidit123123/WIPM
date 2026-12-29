@@ -25,6 +25,7 @@ import officeholder
 import reasoning_engine
 import websearch
 import writter
+import writer_plugin
 
 from topic_extractor import extract_topic
 
@@ -236,6 +237,20 @@ def web_answer(message, context_summary=""):
     return websearch.answer(message, summariser)
 
 
+def is_writing_request(message):
+    return (
+        writter.is_writing_request(message)
+        or writer_plugin.is_writing_request(message)
+    )
+
+
+def write_request(message):
+    """Research writing resources, then use Groq when configured or the independent writer."""
+    if writer_plugin.groq_key():
+        return writer_plugin.write(message)
+    return writter.write(message)
+
+
 def answer_with_tools(message):
     """Try local knowledge and documents, then web research and Qwen."""
 
@@ -252,8 +267,8 @@ def answer_with_tools(message):
     if localcoder.is_coding(message, previous):
         return localcoder.answer(message, previous)
 
-    if writter.is_writing_request(message):
-        return writter.write(message)
+    if is_writing_request(message):
+        return write_request(message)
 
     # RCIE reasoning analysis with conversation context.
     ctx = reasoning_engine.ConversationContext.from_messages(
@@ -563,7 +578,7 @@ def process_command(message):
         return coder.solve(argument)
 
     if command == "/write":
-        return writter.write(argument)
+        return write_request(argument)
 
     if command == "/learn":
         return documents.learn(argument) if argument else "Usage: /learn path/to/file.txt"
